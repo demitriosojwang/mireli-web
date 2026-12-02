@@ -1,10 +1,24 @@
-/** Additional charter fare charged for each seat in the reserved vehicle. */
+/** Premium uplift charged per seat for custom-address charters. */
 export const CHARTER_PER_SEAT_AMOUNT = 100;
 
+/** The approved-stage charter keeps its driver fare separate from Mireli's
+ * per-seat fee so VAT can be withheld from driver fares only. */
+export function calculateStageCharterDriverFare(capacity: number, stageFare: number): number {
+  if (!Number.isSafeInteger(capacity) || capacity < 1 ||
+      !Number.isSafeInteger(stageFare) || stageFare < 0) {
+    throw new RangeError("Stage charter fare requires a valid vehicle capacity and stage fare.");
+  }
+  const total = capacity * stageFare;
+  if (!Number.isSafeInteger(total)) {
+    throw new RangeError("Stage charter fare exceeds the supported amount.");
+  }
+  return total;
+}
+
 /**
- * A charter reserves every seat in the assigned vehicle. The configured stage
- * fare is per seat; KSh 100 is added per vehicle seat. One KSh 60 Mi-Reli fee
- * line is accounted for inside the 10% share and is not added again here.
+ * A custom-address charter reserves every seat in the assigned vehicle. The
+ * configured destination stage fare is per seat; KSh 100 is added per seat.
+ * Its one KSh 50 fee line is accounted for inside the 10% share.
  */
 export function calculateCharterFare(capacity: number, stageFare: number): number {
   if (!Number.isSafeInteger(capacity) || capacity < 1 ||
@@ -19,7 +33,7 @@ export function calculateCharterFare(capacity: number, stageFare: number): numbe
   return total;
 }
 
-/** Mireli's percentage share of charter fare, including its embedded fee line. */
+/** Mireli's share of a premium custom-address charter, including its fee line. */
 export function calculateCharterPlatformShare(charterFare: number, rateBps: number): number {
   if (!Number.isSafeInteger(charterFare) || charterFare < 0 ||
       !Number.isInteger(rateBps) || rateBps < 0 || rateBps > 10000 ||

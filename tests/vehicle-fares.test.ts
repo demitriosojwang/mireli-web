@@ -24,19 +24,19 @@ describe("approved fares by vehicle type", () => {
       fallbackFare: 999,
     });
 
-    expect(quote(4)).toBe(400);
-    expect(quote(7)).toBe(400);
-    expect(quote(10)).toBe(350);
-    expect(quote(11)).toBe(350);
+    expect(quote(4)).toBe(430);
+    expect(quote(7)).toBe(430);
+    expect(quote(10)).toBe(380);
+    expect(quote(11)).toBe(380);
     expect(quote(8)).toBeNull();
   });
 
-  it("charges KSh 100 once for each per-ride vehicle and KSh 60 per hailed seat", () => {
+  it("charges KSh 100 once for each per-ride vehicle and KSh 50 per hailed seat", () => {
     expect(isPerRideVehicle("motorbike")).toBe(true);
     expect(isPerRideVehicle("tuk-tuk")).toBe(true);
-    expect(calculateVehicleBookingFee({ cabType: "Motorbike", configuredPerSeatFee: 60, seats: 1, charter: false })).toBe(100);
-    expect(calculateVehicleBookingFee({ cabType: "Tuk-tuk", configuredPerSeatFee: 60, seats: 1, charter: false })).toBe(100);
-    expect(calculateVehicleBookingFee({ cabType: "Car", configuredPerSeatFee: 60, seats: 2, charter: false })).toBe(120);
-    expect(calculateVehicleBookingFee({ cabType: "Van", configuredPerSeatFee: 60, seats: 1, charter: true })).toBe(60);
+    expect(calculateVehicleBookingFee({ cabType: "Motorbike", configuredPerSeatFee: 50, seats: 1, charter: false })).toBe(100);
+    expect(calculateVehicleBookingFee({ cabType: "Tuk-tuk", configuredPerSeatFee: 50, seats: 1, charter: false })).toBe(100);
+    expect(calculateVehicleBookingFee({ cabType: "Car", configuredPerSeatFee: 50, seats: 2, charter: false })).toBe(100);
+    expect(calculateVehicleBookingFee({ cabType: "Van", configuredPerSeatFee: 50, seats: 1, charter: true })).toBe(50);
   });
 });

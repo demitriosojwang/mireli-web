@@ -31,7 +31,7 @@ import { MIRELI_SUPPORT_PHONE_LOCAL, MIRELI_SUPPORT_WHATSAPP_NUMBER } from "@/li
 import { DEFAULT_FULL_REFUND_CUTOFF_MINUTES, describeCancellationCutoff } from "@/lib/cancellation-policy";
 import { NATIONALITIES, DEFAULT_NATIONALITY } from "@/lib/nationalities";
 import { calculateSharedFare, calculateSharedSeatFare, DEFAULT_BOOKING_FEE_AMOUNT } from "@/lib/pricing";
-import { calculateCharterFare } from "@/lib/charter-pricing";
+import { calculateCharterFare, calculateStageCharterDriverFare } from "@/lib/charter-pricing";
 import { calculateCharterVat, calculateIncludedVat } from "@/lib/charter-vat";
 import { calculateVehicleBookingFee, isPerRideVehicle } from "@/lib/vehicle-fares";
 import type { VehicleCategory } from "@/lib/vehicle-types";
@@ -90,6 +90,7 @@ export interface BookingDraft {
   vehicleCategory: VehicleCategory;
   homePickup: boolean;
   homeAddress: string;
+  homeLocation: PassengerPlace | null;
   useCredit: boolean;
 }
 
@@ -189,7 +190,7 @@ function BookingSheetContent({
   const { me, refresh } = identity;
   const creditBalance = me?.creditBalance || 0;
   const [homeAddress, setHomeAddress] = useState(draft?.homeAddress || "");
-  const [addressPlace, setAddressPlace] = useState<PassengerPlace | null>(null);
+  const [addressPlace, setAddressPlace] = useState<PassengerPlace | null>(draft?.homeLocation ?? null);
   const toTerminus = draft?.trip.direction === "TO_TERMINUS";
   const stationQuery = `${PASSENGER_TERMINUS.lat},${PASSENGER_TERMINUS.lng}`;
   const addressQuery = addressPlace ? `${addressPlace.lat},${addressPlace.lng}` : "";
@@ -230,20 +231,26 @@ function BookingSheetContent({
 
   const fare = trip && stage
     ? (draft?.charter
-      ? calculateCharterFare(trip.capacity, stage.fare)
+      ? draft.homePickup
+        ? calculateCharterFare(trip.capacity, stage.fare)
+        : calculateStageCharterDriverFare(trip.capacity, stage.fare)
       : calculateSharedFare(stage.fare, trip.capacity, draft?.seats || 1))
     : 0;
-  const vatInclusive = !!draft && !trip?.shuttle && isPerRideVehicle(draft.vehicleCategory) && !draft.charter;
+  const stageCharter = !!draft?.charter && !draft.homePickup;
+  const vatInclusive = !!draft && !trip?.shuttle &&
+    ((isPerRideVehicle(draft.vehicleCategory) && !draft.charter) || stageCharter);
   const vatAmount = draft?.charter
-    ? calculateCharterVat(fare)
+    ? draft.homePickup ? calculateCharterVat(fare) : calculateIncludedVat(fare)
     : vatInclusive
       ? calculateIncludedVat(fare)
       : 0;
   const bookingFeePerSeat = trip?.platformFeeAmount ?? DEFAULT_BOOKING_FEE_AMOUNT;
   const platformFeeAmount = trip
-    ? calculateVehicleBookingFee({ cabType: trip.vehicle?.cabType, configuredPerSeatFee: bookingFeePerSeat, seats: draft?.seats || 1, charter: !!draft?.charter })
+    ? stageCharter
+      ? bookingFeePerSeat * trip.capacity
+      : calculateVehicleBookingFee({ cabType: trip.vehicle?.cabType, configuredPerSeatFee: bookingFeePerSeat, seats: draft?.seats || 1, charter: !!draft?.charter })
     : 0;
-  const total = fare + (draft?.charter ? vatAmount : 0) + (draft?.charter ? 0 : platformFeeAmount);
+  const total = fare + (draft?.charter ? draft.homePickup ? vatAmount : platformFeeAmount : platformFeeAmount);
   const creditApplied = useCredit ? Math.min(creditBalance, total) : 0;
   const cashDue = total - creditApplied;
   const detailsOk = detailsComplete(details);
@@ -268,6 +275,9 @@ function BookingSheetContent({
           stageId: draft.stageId,
           homePickup: draft.homePickup,
           homeAddress: draft.homePickup ? homeAddress : undefined,
+          homeLocation: draft.charter && draft.homePickup && addressPlace
+            ? { lat: addressPlace.lat, lng: addressPlace.lng }
+            : undefined,
           locationQuoteConsent: offstageShared && locationQuoteConsent,
           seats: draft.charter ? 1 : draft.seats,
           isCharter: draft.charter,
@@ -346,14 +356,18 @@ function BookingSheetContent({
                   {offstageShared
                     ? "Nearest-stage fare + road distance + Mireli fee"
                     : isCharter
-                    ? `${ksh(platformFeeAmount)} fee included in Mireli's 10% share`
+                    ? draft.homePickup
+                      ? `${ksh(platformFeeAmount)} fee included in the address-charter share`
+                      : `${ksh(platformFeeAmount)} Mi-Reli fee for the cab; VAT withheld from driver fare`
                     : vatInclusive
                       ? "KSh 100 Mi-Reli fee per ride"
                     : `${ksh(bookingFeePerSeat)} × ${draft.seats} seat${draft.seats === 1 ? "" : "s"} Mireli fee`}
                 </div>
                 {isCharter && (
                   <div className="text-[10px] text-muted-foreground">
-                    {trip.capacity} seats × ({ksh(stage?.fare || 0)} stage fare + KSh 100 per seat)
+                    {draft.homePickup
+                      ? `${trip.capacity} seats × (${ksh(stage?.fare || 0)} stage fare + KSh 100 address uplift)`
+                      : `${trip.capacity} seats × (${ksh(stage?.fare || 0)} driver fare + KSh 50 Mi-Reli fee)`}
                   </div>
                 )}
                 {!isCharter && draft.seats > 1 && (
@@ -411,17 +425,21 @@ function BookingSheetContent({
                 )}
                 {!created.offstageQuote && (
                   <div className="flex justify-between">
-                    <span className="text-muted-foreground">{created.isCharter ? "Charter fare" : "Driver fare"}</span>
+                    <span className="text-muted-foreground">{created.isCharter ? draft?.homePickup ? "Address charter fare" : "Driver fare total" : "Driver fare"}</span>
                     <span className="font-medium">{ksh(created.baseFareAmount)}</span>
                   </div>
                 )}
                 <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>{created.isCharter ? "Mi-Reli fee (inside 10%)" : created.vatInclusive ? "Mi-Reli fee per ride" : "Mi-Reli fee"}</span>
+                  <span>{created.isCharter
+                    ? draft?.homePickup ? "Mi-Reli fee (inside address-charter share)" : `Mi-Reli fee × ${trip?.capacity ?? 0} cab seats`
+                    : created.vatInclusive ? "Mi-Reli fee per ride" : "Mi-Reli fee"}</span>
                   <span>{ksh(created.platformFeeAmount)}</span>
                 </div>
                 {created.vatAmount > 0 && (
                   <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>{created.vatInclusive ? "VAT included in ride fare" : "VAT · 16% added on top"}</span>
+                    <span>{created.isCharter && !draft?.homePickup
+                      ? "VAT withheld from driver fare; not added to passenger total"
+                      : created.vatInclusive ? "VAT included in ride fare" : "VAT · 16% added on top"}</span>
                     <span>{ksh(created.vatAmount)}</span>
                   </div>
                 )}
@@ -702,18 +720,20 @@ function BookingSheetContent({
                 ) : (
                   <>
                 <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">
-                    {isCharter ? "Charter fare" : isPerRideVehicle(draft.vehicleCategory) ? "Ride fare" : `Fare × ${draft.seats}`}
+                    <span className="text-muted-foreground">
+                    {isCharter ? draft.homePickup ? "Address charter fare" : "Driver fare total" : isPerRideVehicle(draft.vehicleCategory) ? "Ride fare" : `Fare × ${draft.seats}`}
                   </span>
                   <span className="font-medium tabular-nums">{ksh(fare)}</span>
                 </div>
                 <div className="flex items-center justify-between text-muted-foreground">
-                  <span>{isCharter ? "Mi-Reli fee (inside 10%)" : isPerRideVehicle(draft.vehicleCategory) ? "Mi-Reli fee per ride" : `Mi-Reli fee × ${draft.seats} seat${draft.seats === 1 ? "" : "s"}`}</span>
+                  <span>{isCharter ? draft.homePickup ? "Mi-Reli fee (inside address-charter share)" : `Mi-Reli fee × ${trip?.capacity ?? 0} cab seats` : isPerRideVehicle(draft.vehicleCategory) ? "Mi-Reli fee per ride" : `Mi-Reli fee × ${draft.seats} seat${draft.seats === 1 ? "" : "s"}`}</span>
                   <span className="font-medium tabular-nums">{ksh(platformFeeAmount)}</span>
                 </div>
                 {vatAmount > 0 && (
                   <div className="flex items-center justify-between text-muted-foreground">
-                    <span>{vatInclusive ? "VAT included in ride fare" : "VAT · 16% added on top"}</span>
+                    <span>{draft.charter && !draft.homePickup
+                      ? "VAT withheld from driver fare; not added to passenger total"
+                      : vatInclusive ? "VAT included in ride fare" : "VAT · 16% added on top"}</span>
                     <span className="font-medium tabular-nums">{ksh(vatAmount)}</span>
                   </div>
                 )}
@@ -761,7 +781,7 @@ function BookingSheetContent({
                 </p>
               ) : (
                 <Button variant="accent" className="h-11 w-full" disabled={busy || !draft.stageId || !detailsOk ||
-                  (draft.homePickup && homeAddress.trim().length < 5) || (offstageShared && !locationQuoteConsent)} onClick={confirm}>
+                  (draft.homePickup && homeAddress.trim().length < 5) || (draft.charter && draft.homePickup && !addressPlace) || (offstageShared && !locationQuoteConsent)} onClick={confirm}>
                   {busy ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : isCharter ? (

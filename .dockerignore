@@ -14,6 +14,8 @@ coverage
 # local runtime state and databases
 .local
 .docker-build
+.perch
+.perch-env*
 db
 upload
 download

@@ -14,13 +14,13 @@ afterEach(() => vi.resetAllMocks());
 describe("public driver-supply summary", () => {
   it("returns an aggregate count without exposing driver identities", async () => {
     getEligibleDriverIds.mockResolvedValue(["driver-1"]);
-    driverGroupBy.mockResolvedValue([{ cabType: "14-seater matatu", _count: { _all: 1 } }]);
+    driverGroupBy.mockResolvedValue([{ cabType: "14-seater matatu", capacity: 13, _count: { _all: 1 } }]);
     const response = await GET();
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       hasEligibleDrivers: true,
       eligibleDriverCount: 1,
-      cabTypes: [{ cabType: "14-seater matatu", count: 1 }],
+      cabTypes: [{ cabType: "14-seater matatu", count: 1, capacities: [13] }],
     });
   });
 

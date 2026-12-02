@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   hasCompleteOffstageStageLocations,
   isMombasaCoastLocation,
+  nearestConfiguredStage,
   nearestOffstageStage,
   type OffstageStage,
 } from "@/lib/offstage-quote-core";
@@ -42,5 +43,15 @@ describe("off-stage quote geospatial checks", () => {
   it("fails closed for out-of-area addresses or incomplete stage catalogues", () => {
     expect(nearestOffstageStage([stage()], { latitude: -5, longitude: 39.65 })).toBeNull();
     expect(nearestOffstageStage([stage({ lat: 0, lng: 0 })], { latitude: -4.05, longitude: 39.65 })).toBeNull();
+  });
+
+  it("matches any valid charter destination pin to its nearest configured stage", () => {
+    const nearer = stage({ id: "stage-near", lng: 39.70 });
+    const farther = stage({ id: "stage-far", lng: 39.55 });
+    const incomplete = stage({ id: "stage-incomplete", lat: 0, lng: 0 });
+
+    expect(nearestConfiguredStage([farther, nearer], { latitude: -5, longitude: 39.695 })).toEqual(nearer);
+    expect(nearestConfiguredStage([nearer, incomplete], { latitude: -5, longitude: 39.695 })).toEqual(nearer);
+    expect(nearestConfiguredStage([nearer], { latitude: -95, longitude: 39.695 })).toBeNull();
   });
 });

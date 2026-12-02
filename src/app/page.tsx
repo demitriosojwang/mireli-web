@@ -15,6 +15,8 @@ import { VehicleTypeIcon } from "@/components/vehicle-type-icon";
 import { PaySheet } from "@/components/pay-sheet";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -29,14 +31,15 @@ import { getApprovedCabReadinessLabel, getBookingCatalogueView, getCabAvailabili
 import { fmtTime, ksh } from "@/lib/format";
 import { calculateSharedFare, DEFAULT_BOOKING_FEE_AMOUNT } from "@/lib/pricing";
 import { addNairobiDays, nairobiNowMinutes, nairobiWeekday } from "@/lib/nairobi-time";
-import { calculateCharterFare } from "@/lib/charter-pricing";
-import { calculateCharterVat } from "@/lib/charter-vat";
+import { calculateCharterFare, calculateStageCharterDriverFare } from "@/lib/charter-pricing";
+import { calculateCharterVat, calculateIncludedVat } from "@/lib/charter-vat";
 import { VEHICLE_CATEGORIES, VEHICLE_CATEGORY_LABELS, vehicleCategoryFromCabType, type VehicleCategory } from "@/lib/vehicle-types";
 import { calculateVehicleBookingFee, getStageFareForVehicle, isPerRideVehicle } from "@/lib/vehicle-fares";
 import { getBookingPaymentPreflight } from "@/lib/booking-payment-preflight";
 import { MAX_STAGE_SEARCH_LENGTH, MIN_STAGE_SEARCH_LENGTH, isStageSearchReady } from "@/lib/stage-search";
-import type { PassengerPlace } from "@/components/passenger/PassengerPlaceLookup";
+import { PassengerPlaceLookup, type PassengerPlace } from "@/components/passenger/PassengerPlaceLookup";
 import PickupMap, { type MapPoint, type RideMapSelection } from "@/components/passenger/PickupMap";
+import { nearestConfiguredStage, type OffstageStage } from "@/lib/offstage-quote-core";
 import {
   DatePicker,
   DotBadge,
@@ -103,6 +106,27 @@ interface BookingRow {
   driver: { name: string; plate: string; phone?: string | null } | null;
 }
 
+interface DriverVehicleType {
+  cabType: string;
+  count: number;
+  capacities: number[];
+}
+
+interface VehicleOption {
+  id: string;
+  cabType: string;
+  capacity: number | null;
+  category: VehicleCategory;
+}
+
+function normalizeCabType(cabType: string): string {
+  return cabType.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function vehicleOptionId(cabType: string, capacity: number | null): string {
+  return `${normalizeCabType(cabType)}|${capacity ?? "unknown"}`;
+}
+
 interface TrainRow {
   id: string;
   name: string;
@@ -142,6 +166,7 @@ export default function Home() {
   // availability refreshes it when the selected route is queried.
   const [hasEligibleDrivers, setHasEligibleDrivers] = useState<boolean | null>(null);
   const [eligibleDriverCount, setEligibleDriverCount] = useState<number | null>(null);
+  const [driverVehicleTypes, setDriverVehicleTypes] = useState<DriverVehicleType[]>([]);
   const [mapStops, setMapStops] = useState<(MapPoint & PointSearchResult)[]>([]);
   const [airportMap, setAirportMap] = useState<RideMapSelection | null>(null);
   const [timetable, setTimetable] = useState<TrainRow[]>([]);
@@ -165,8 +190,10 @@ export default function Home() {
   const [selectedPoint, setSelectedPoint] = useState<SelectedPoint | null>(null);
   const [homePickup, setHomePickup] = useState(false);
   const [sgrAddress, setSgrAddress] = useState<PassengerPlace | null>(null);
+  const [sgrAddressText, setSgrAddressText] = useState("");
+  const [sgrPinPicking, setSgrPinPicking] = useState(false);
   const [charter, setCharter] = useState(false);
-  const [vehicleChoice, setVehicleChoice] = useState<{ key: string; category: VehicleCategory } | null>(null);
+  const [vehicleChoice, setVehicleChoice] = useState<{ key: string; optionId: string; category: VehicleCategory } | null>(null);
   const [requestedSeats, setSeats] = useState(1);
   const bookingCatalogueView = getBookingCatalogueView(routesStatus, pointCount);
   const today = todayStr();
@@ -196,6 +223,7 @@ export default function Home() {
     : null;
   const vehicleSelectionKey = selectedPoint && queryKey ? `${queryKey}|${selectedPoint.route.id}` : null;
   const selectedVehicleCategory = vehicleChoice?.key === vehicleSelectionKey ? vehicleChoice.category : null;
+  const selectedVehicleOptionId = vehicleChoice?.key === vehicleSelectionKey ? vehicleChoice.optionId : null;
   const loading = Boolean(queryKey) && (isRefreshing || loadedQuery !== queryKey);
 
   const [draft, setDraft] = useState<BookingDraft | null>(null);
@@ -223,6 +251,9 @@ export default function Home() {
     setTrainKey(null);
     setSelectedPoint(null);
     setHomePickup(false);
+    setSgrAddress(null);
+    setSgrAddressText("");
+    setSgrPinPicking(false);
     setJourneyCollapsed(false);
     setPointPickerOpen(false);
     setPointSearch("");
@@ -278,18 +309,20 @@ export default function Home() {
       .catch(() => {
         if (!controller.signal.aborted) setBookingFeeAmount(DEFAULT_BOOKING_FEE_AMOUNT);
       });
-    api<{ hasEligibleDrivers: boolean; eligibleDriverCount: number }>("/api/driver-supply", {
+    api<{ hasEligibleDrivers: boolean; eligibleDriverCount: number; cabTypes?: DriverVehicleType[] }>("/api/driver-supply", {
       signal: controller.signal,
       timeoutMs: CATALOGUE_TIMEOUT_MS,
     })
       .then((response) => {
         setHasEligibleDrivers(response.hasEligibleDrivers);
         setEligibleDriverCount(response.eligibleDriverCount);
+        setDriverVehicleTypes(response.cabTypes ?? []);
       })
       .catch(() => {
         if (!controller.signal.aborted) {
           setHasEligibleDrivers(null);
           setEligibleDriverCount(null);
+          setDriverVehicleTypes([]);
         }
       });
     api<{ stops: (MapPoint & PointSearchResult)[] }>("/api/route-map", {
@@ -409,13 +442,43 @@ export default function Home() {
     };
   }, [destinationType, direction, date, trainKey, queryKey, tripRefreshKey]);
 
+  const charterDestinationStage = useMemo(() => {
+    if (!selectedPoint || !sgrAddress) return null;
+    const routeStages: OffstageStage[] = mapStops
+      .filter((stop) => stop.routeId === selectedPoint.route.id)
+      .map(({ id, routeId, name, order, lat, lng, fare, homeSurcharge }) => ({
+        id, routeId, name, order, lat, lng, fare, homeSurcharge,
+      }));
+    return nearestConfiguredStage(routeStages, {
+      latitude: sgrAddress.lat,
+      longitude: sgrAddress.lng,
+    });
+  }, [mapStops, selectedPoint, sgrAddress]);
+
+  const pricingPoint = homePickup && charter && sgrAddress
+    ? charterDestinationStage
+    : selectedPoint?.point ?? null;
+
   async function openBooking(trip: BookableTrip) {
-    if (!selectedPoint || !selectedVehicleCategory || vehicleCategoryFromCabType(trip.vehicle?.cabType) !== selectedVehicleCategory || !trainKey || trip.train?.id !== trainKey || selectedPoint.route.id !== trip.routeId || checkingPayment) return;
+    if (!selectedPoint || !selectedVehicleCategory || !selectedVehicleOptionId ||
+        vehicleCategoryFromCabType(trip.vehicle?.cabType) !== selectedVehicleCategory ||
+        vehicleOptionId(trip.vehicle?.cabType ?? "", trip.capacity) !== selectedVehicleOptionId ||
+        !trainKey || trip.train?.id !== trainKey || selectedPoint.route.id !== trip.routeId || checkingPayment) return;
+    if (homePickup && charter && !sgrAddress) {
+      setBookingStartError("Search for or pin your charter destination first.");
+      return;
+    }
+    if (homePickup && charter && !charterDestinationStage) {
+      setBookingStartError("The destination could not be matched to a configured SGR fare. Choose a different pin or approved stage.");
+      return;
+    }
+    const farePoint = homePickup && charter ? charterDestinationStage : selectedPoint.point;
+    if (!farePoint) return;
     const stageFare = getStageFareForVehicle({
-      stageName: selectedPoint.point.name,
+      stageName: farePoint.name,
       cabType: trip.vehicle?.cabType,
       capacity: trip.capacity,
-      fallbackFare: selectedPoint.point.fare,
+      fallbackFare: farePoint.fare,
     });
     if (stageFare === null) {
       setBookingStartError("Pricing for this vehicle type is not configured at this stop yet.");
@@ -436,16 +499,26 @@ export default function Home() {
         stkAvailable = false;
       }
 
-      const feeAmount = calculateVehicleBookingFee({
-        cabType: trip.vehicle?.cabType,
-        configuredPerSeatFee: trip.platformFeeAmount ?? bookingFeeAmount,
-        seats,
-        charter,
-      });
-      const charterFare = charter ? calculateCharterFare(trip.capacity, stageFare) : 0;
+      const configuredFee = trip.platformFeeAmount ?? bookingFeeAmount;
+      const feeAmount = charter && !homePickup
+        ? configuredFee * trip.capacity
+        : calculateVehicleBookingFee({
+          cabType: trip.vehicle?.cabType,
+          configuredPerSeatFee: configuredFee,
+          seats,
+          charter,
+        });
+      const charterFare = charter
+        ? homePickup
+          ? calculateCharterFare(trip.capacity, stageFare)
+          : calculateStageCharterDriverFare(trip.capacity, stageFare)
+        : 0;
+      const charterVat = charter
+        ? homePickup ? calculateCharterVat(charterFare) : calculateIncludedVat(charterFare)
+        : 0;
       const total =
         (charter
-          ? charterFare + calculateCharterVat(charterFare)
+          ? charterFare + (homePickup ? charterVat : feeAmount)
           : calculateSharedFare(stageFare, trip.capacity, seats)) +
         (homePickup && !charter
           ? selectedPoint.point.homeSurcharge * seats
@@ -461,14 +534,15 @@ export default function Home() {
       }
 
       setDraft({
-        trip: { ...trip, stages: [{ ...selectedPoint.point, fare: stageFare }] },
-        stageId: selectedPoint.point.id,
+        trip: { ...trip, stages: [{ ...farePoint, fare: stageFare }] },
+        stageId: farePoint.id,
         travelDate: date,
         seats,
         charter,
         vehicleCategory: selectedVehicleCategory,
         homePickup,
-        homeAddress: "",
+        homeAddress: homePickup && charter ? sgrAddress?.address ?? "" : "",
+        homeLocation: homePickup && charter ? sgrAddress : null,
         useCredit: preflight.useCredit,
       });
       setSheetOpen(true);
@@ -523,41 +597,132 @@ export default function Home() {
     return Array.from(groups.values());
   }, [pointMatches]);
 
-  // Trips after train + point filters
+  // Keep route supply separate from bookability so a vehicle type does not
+  // disappear just because its trips are full or unavailable for charter.
   const bookableTrips = useMemo(() => (trips ?? []).filter((trip) =>
     trip.train?.id === trainKey && trip.bookable &&
     (charter ? trip.seatsLeft === trip.capacity : trip.seatsLeft > 0),
   ), [trips, trainKey, charter]);
   const routeTrips = useMemo(() => queryKey && loadedQuery === queryKey
-    ? bookableTrips.filter(trip => trip.routeId === selectedPoint?.route.id)
-    : [], [bookableTrips, loadedQuery, queryKey, selectedPoint]);
-  const vehicleChoices = useMemo(() => {
-    const counts = new Map<VehicleCategory, number>();
-    for (const trip of routeTrips) {
-      if (!trip.vehicle?.cabType) continue;
-      const category = vehicleCategoryFromCabType(trip.vehicle.cabType);
-      counts.set(category, (counts.get(category) ?? 0) + 1);
+    ? (trips ?? []).filter((trip) => trip.train?.id === trainKey && trip.routeId === selectedPoint?.route.id)
+    : [], [trips, trainKey, loadedQuery, queryKey, selectedPoint]);
+  const routeBookableTrips = useMemo(() => routeTrips.filter((trip) =>
+    trip.bookable && (charter ? trip.seatsLeft === trip.capacity : trip.seatsLeft > 0),
+  ), [routeTrips, charter]);
+  const vehicleOptions = useMemo(() => {
+    const options = new Map<string, VehicleOption>();
+    const addOption = (cabType: string, capacity: number | null) => {
+      const cleanType = cabType.trim();
+      if (!cleanType) return;
+      const id = vehicleOptionId(cleanType, capacity);
+      options.set(id, {
+        id,
+        cabType: cleanType,
+        capacity,
+        category: vehicleCategoryFromCabType(cleanType),
+      });
+    };
+
+    for (const vehicle of driverVehicleTypes) {
+      for (const capacity of vehicle.capacities) addOption(vehicle.cabType, capacity);
     }
-    return VEHICLE_CATEGORIES.filter((category) => counts.has(category)).map((category) => {
-      const matching = routeTrips.filter((trip) => vehicleCategoryFromCabType(trip.vehicle?.cabType) === category);
-      const hasFare = !!selectedPoint && matching.some((trip) => getStageFareForVehicle({
-        stageName: selectedPoint.point.name,
+    for (const trip of routeTrips) {
+      if (trip.vehicle?.cabType) addOption(trip.vehicle.cabType, trip.capacity);
+    }
+
+    const representedCategories = new Set(Array.from(options.values(), (option) => option.category));
+    for (const category of VEHICLE_CATEGORIES) {
+      if (!representedCategories.has(category)) addOption(VEHICLE_CATEGORY_LABELS[category], null);
+    }
+
+    const categoryOrder = new Map(VEHICLE_CATEGORIES.map((category, index) => [category, index]));
+    return Array.from(options.values()).sort((first, second) =>
+      (categoryOrder.get(first.category) ?? 0) - (categoryOrder.get(second.category) ?? 0) ||
+      first.cabType.localeCompare(second.cabType) ||
+      (first.capacity ?? 0) - (second.capacity ?? 0),
+    );
+  }, [driverVehicleTypes, routeTrips]);
+  const vehicleChoices = useMemo(() => {
+    return vehicleOptions.map((option) => {
+      const { id, cabType, capacity, category } = option;
+      const matching = capacity === null ? [] : routeTrips.filter((trip) =>
+        vehicleOptionId(trip.vehicle?.cabType ?? "", trip.capacity) === id,
+      );
+      const bookable = capacity === null ? [] : routeBookableTrips.filter((trip) =>
+        vehicleOptionId(trip.vehicle?.cabType ?? "", trip.capacity) === id,
+      );
+      const stageFare = capacity !== null && pricingPoint ? getStageFareForVehicle({
+        stageName: pricingPoint.name,
+        cabType,
+        capacity,
+        fallbackFare: pricingPoint.fare,
+      }) : null;
+      const quoteCharter = charter && !isPerRideVehicle(category) && capacity !== null;
+      const stageCharter = quoteCharter && !homePickup;
+      const driverFare = stageFare === null || capacity === null
+        ? null
+        : quoteCharter
+          ? homePickup
+            ? calculateCharterFare(capacity, stageFare)
+            : calculateStageCharterDriverFare(capacity, stageFare)
+          : stageFare;
+      const vat = driverFare === null || !quoteCharter
+        ? 0
+        : homePickup ? calculateCharterVat(driverFare) : calculateIncludedVat(driverFare);
+      const configuredFee = matching[0]?.platformFeeAmount ?? bookingFeeAmount;
+      const platformFee = stageCharter && capacity !== null
+        ? configuredFee * capacity
+        : calculateVehicleBookingFee({
+          cabType,
+          configuredPerSeatFee: configuredFee,
+          seats: 1,
+          charter: quoteCharter,
+        });
+      const total = driverFare === null
+        ? null
+        : driverFare + (quoteCharter ? homePickup ? vat : platformFee : platformFee);
+      const quoteDetails = total === null ? [] : [{
+        key: `${id}|${stageFare}|${platformFee}`,
+        cabType,
+        capacity,
+        driverFare: driverFare as number,
+        platformFee,
+        vat,
+        total,
+        quoteCharter,
+        stageCharter,
+        perRide: isPerRideVehicle(category),
+      }];
+      const unpricedCount = capacity !== null && pricingPoint && stageFare === null ? 1 : 0;
+      const pricedBookableCount = bookable.filter((trip) => pricingPoint && getStageFareForVehicle({
+        stageName: pricingPoint.name,
         cabType: trip.vehicle?.cabType,
         capacity: trip.capacity,
-        fallbackFare: selectedPoint.point.fare,
-      }) !== null);
-      return { category, count: counts.get(category) ?? 0, hasFare };
+        fallbackFare: pricingPoint.fare,
+      }) !== null).length;
+
+      return {
+        id,
+        cabType,
+        category,
+        supplyCount: matching.length,
+        bookableCount: pricedBookableCount,
+        capacity,
+        quoteDetails,
+        unpricedCount,
+      };
     });
-  }, [routeTrips, selectedPoint]);
-  const visibleTrips = useMemo(() => selectedVehicleCategory && selectedPoint
-    ? routeTrips.filter((trip) => vehicleCategoryFromCabType(trip.vehicle?.cabType) === selectedVehicleCategory &&
+  }, [routeTrips, routeBookableTrips, vehicleOptions, selectedPoint, pricingPoint, bookingFeeAmount, charter, homePickup]);
+  const visibleTrips = useMemo(() => selectedVehicleCategory && selectedVehicleOptionId && selectedPoint && pricingPoint
+    ? routeBookableTrips.filter((trip) => vehicleCategoryFromCabType(trip.vehicle?.cabType) === selectedVehicleCategory &&
+        vehicleOptionId(trip.vehicle?.cabType ?? "", trip.capacity) === selectedVehicleOptionId &&
         getStageFareForVehicle({
-          stageName: selectedPoint.point.name,
+          stageName: pricingPoint.name,
           cabType: trip.vehicle?.cabType,
           capacity: trip.capacity,
-          fallbackFare: selectedPoint.point.fare,
+          fallbackFare: pricingPoint.fare,
         }) !== null)
-    : [], [routeTrips, selectedVehicleCategory, selectedPoint]);
+    : [], [routeBookableTrips, selectedVehicleCategory, selectedVehicleOptionId, selectedPoint, pricingPoint]);
   const alternativeRoutes = Array.from(new Map(bookableTrips
     .filter(trip => trip.routeId !== selectedPoint?.route.id)
     .map(trip => [trip.routeId, trip.routeName])).entries());
@@ -574,7 +739,7 @@ export default function Home() {
   const seats = Math.min(requestedSeats, seatCap);
 
   // Live fare preview
-  const previewStage = selectedPoint?.point;
+  const previewStage = pricingPoint;
   const farePreview = (() => {
     const pricedTrips = previewStage && selectedPoint
       ? visibleTrips.flatMap((trip) => {
@@ -586,16 +751,24 @@ export default function Home() {
           });
           if (stageFare === null) return [];
           const baseFare = charter
-            ? calculateCharterFare(trip.capacity, stageFare)
+            ? homePickup
+              ? calculateCharterFare(trip.capacity, stageFare)
+              : calculateStageCharterDriverFare(trip.capacity, stageFare)
             : calculateSharedFare(stageFare, trip.capacity, seats);
-          const vat = charter ? calculateCharterVat(baseFare) : 0;
-          const platformFee = calculateVehicleBookingFee({
-            cabType: trip.vehicle?.cabType,
-            configuredPerSeatFee: trip.platformFeeAmount ?? bookingFeeAmount,
-            seats,
-            charter,
-          });
-          return [{ baseFare, vat, platformFee, total: baseFare + vat + (charter ? 0 : platformFee) }];
+          const vat = charter
+            ? homePickup ? calculateCharterVat(baseFare) : calculateIncludedVat(baseFare)
+            : 0;
+          const configuredFee = trip.platformFeeAmount ?? bookingFeeAmount;
+          const platformFee = charter && !homePickup
+            ? configuredFee * trip.capacity
+            : calculateVehicleBookingFee({
+              cabType: trip.vehicle?.cabType,
+              configuredPerSeatFee: configuredFee,
+              seats,
+              charter,
+            });
+          const total = baseFare + (charter ? homePickup ? vat : platformFee : platformFee);
+          return [{ baseFare, vat, platformFee, total }];
         })
       : [];
     const charterFares = charter ? pricedTrips.map((trip) => trip.baseFare + trip.vat) : [];
@@ -618,10 +791,32 @@ export default function Home() {
   function selectSgrStop(point: PointSearchResult) {
     setBookingStartError(null);
     setSgrAddress(null);
+    setSgrAddressText("");
+    setSgrPinPicking(false);
     setHomePickup(false);
     setSelectedPoint({ point, route: point.route, coast: coastOf(point.route.name) });
     setJourneyCollapsed(Boolean(trainKey));
     setPointPickerOpen(false);
+  }
+
+  function selectSgrAddress(place: PassengerPlace) {
+    setSgrAddress(place);
+    setSgrAddressText(place.address);
+    setSgrPinPicking(false);
+    setBookingStartError(null);
+  }
+
+  function pinSgrAddress(location: { lat: number; lng: number }) {
+    const lat = Number(location.lat.toFixed(6));
+    const lng = Number(location.lng.toFixed(6));
+    const place: PassengerPlace = {
+      id: "private-address",
+      name: "Pinned destination",
+      address: `Pinned destination (${lat.toFixed(5)}, ${lng.toFixed(5)})`,
+      lat,
+      lng,
+    };
+    selectSgrAddress(place);
   }
 
   const airportMode = destinationType === "airport";
@@ -714,14 +909,18 @@ export default function Home() {
             }}
             routeOrigin={visibleAirportMap?.routeOrigin}
             cabs={visibleAirportMap?.cabs}
-            onPickCoordinate={visibleAirportMap?.onPickCoordinate}
+            onPickCoordinate={airportMode
+              ? visibleAirportMap?.onPickCoordinate
+              : sgrPinPicking && charter && homePickup ? pinSgrAddress : undefined}
             showOriginMarker={!airportMode}
             showDrivingDirections={!airportMode || Boolean(visibleAirportMap?.routeOrigin && visibleAirportMap?.selectedStopId)}
             reverse={airportMode ? visibleAirportMap?.reverse : direction === "TO_TERMINUS"}
             caption={airportMode ? "Airport transfer map" : "SGR ride map"}
             detail={airportMode
               ? visibleAirportMap?.detail ?? "Search for an airport."
-              : sgrPrivatePin?.name ?? selectedPoint?.point.name ?? "Tap a stop or search by name."}
+              : sgrPinPicking
+                ? "Tap the map to pin your charter destination."
+                : sgrPrivatePin?.name ?? selectedPoint?.point.name ?? "Tap a stop or search by name."}
             heightClassName="h-64 supports-[height:1svh]:h-[clamp(240px,42svh,420px)] lg:h-[min(62vh,540px)]"
           />
         </div>
@@ -1094,58 +1293,105 @@ export default function Home() {
               <section className="space-y-2" aria-labelledby="vehicle-choice-title">
                 <div>
                   <h2 id="vehicle-choice-title" className="text-sm font-semibold">Choose your vehicle</h2>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">Pick a vehicle type first. We&apos;ll show the matching quote and available rides next.</p>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">Stage fares are itemized by vehicle size; address quotes can change the total.</p>
                 </div>
-                {loading ? (
-                  <p className="flex items-center gap-2 rounded-xl border bg-card px-3 py-3 text-xs text-muted-foreground" role="status">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Finding vehicles for this stop…
-                  </p>
-                ) : vehicleChoices.length > 0 ? (
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Choose a vehicle type">
-                    {vehicleChoices.map(({ category, count, hasFare }) => (
+                <div className="grid gap-2.5 sm:grid-cols-2" role="group" aria-label="Choose a vehicle type">
+                  {vehicleChoices.map(({ id, cabType, capacity, category, supplyCount, bookableCount, quoteDetails, unpricedCount }) => {
+                    const noSupply = Boolean(trainKey) && !loading && tripsStatus !== "error" && supplyCount === 0;
+                    const selected = selectedVehicleOptionId === id;
+                    const availability = !trainKey
+                      ? "Choose a departure to check availability"
+                      : loading
+                        ? "Checking route availability…"
+                      : tripsStatus === "error"
+                        ? "Availability could not load"
+                        : noSupply
+                          ? "No matching vehicles on this route and departure"
+                          : bookableCount > 0
+                            ? `${bookableCount} available ride${bookableCount === 1 ? "" : "s"} on this route`
+                            : "No bookable ride for this departure";
+
+                    return (
                       <button
-                        key={category}
+                        key={id}
                         type="button"
-                        disabled={!hasFare}
-                        aria-pressed={selectedVehicleCategory === category}
+                        disabled={!trainKey || loading || tripsStatus === "error" || noSupply}
+                        aria-pressed={selected}
                         onClick={() => {
-                          if (vehicleSelectionKey) setVehicleChoice({ key: vehicleSelectionKey, category });
+                          if (vehicleSelectionKey) setVehicleChoice({ key: vehicleSelectionKey, optionId: id, category });
                           if (isPerRideVehicle(category)) setCharter(false);
                         }}
                         className={cn(
-                          "flex min-h-[62px] items-center gap-2 border-b-2 border-transparent px-2.5 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-55",
-                          selectedVehicleCategory === category ? "border-primary bg-primary/5" : "hover:border-primary/40",
+                          "group min-w-0 rounded-2xl border p-3 text-left shadow-sm transition-all disabled:cursor-not-allowed",
+                          selected
+                            ? "border-primary bg-primary/5 ring-1 ring-primary/25 shadow-md"
+                            : "border-border bg-card hover:border-primary/45 hover:shadow-md",
+                          noSupply && "border-dashed bg-muted/60 text-muted-foreground shadow-none",
+                          loading && "animate-pulse",
                         )}
                       >
-                        <VehicleTypeIcon category={category} className="h-6 w-8 text-primary" />
-                        <span className="min-w-0">
-                          <span className="block text-xs font-semibold">{VEHICLE_CATEGORY_LABELS[category]}</span>
-                          <span className="block text-[10px] text-muted-foreground">{hasFare ? `${count} available` : "Pricing pending"}</span>
+                        <span className="flex items-start gap-3">
+                          <span className={cn("flex h-11 w-12 shrink-0 items-center justify-center rounded-xl", noSupply ? "bg-muted" : "bg-primary/10")}>
+                            <VehicleTypeIcon category={category} className={cn("h-7 w-9", noSupply ? "text-muted-foreground" : "text-primary")} />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-start justify-between gap-2">
+                              <span className="block min-w-0 truncate text-sm font-semibold leading-5" title={cabType}>{cabType}</span>
+                              {selected && <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-label="Selected" />}
+                            </span>
+                            <span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">
+                              {capacity === null
+                                ? isPerRideVehicle(category) ? "Fare charged per ride" : "Capacity and fare pending"
+                                : `${capacity} seat${capacity === 1 ? "" : "s"}${isPerRideVehicle(category) ? " · fare per ride" : " · fare per seat"}`}
+                            </span>
+                            <span className={cn("mt-1 block text-[11px] font-medium", noSupply ? "text-muted-foreground" : tripsStatus === "error" ? "text-amber-700" : "text-primary")}>
+                              {loading && <Loader2 className="mr-1 inline h-3 w-3 animate-spin" />}
+                              {availability}
+                            </span>
+                          </span>
                         </span>
+
+                        {quoteDetails.length > 0 && (
+                          <span className="mt-3 block space-y-2 border-t pt-2.5">
+                            {quoteDetails.map((quote) => (
+                              <span key={quote.key} className="block rounded-lg bg-background/80 px-2.5 py-2">
+                                <span className="flex items-center justify-between gap-2">
+                                  <span className="min-w-0 truncate text-[11px] font-medium" title={quote.cabType}>
+                                    {quote.cabType}{!quote.perRide && ` · ${quote.capacity} seats`}
+                                  </span>
+                                  <span className="shrink-0 text-xs font-bold tabular-nums text-primary">{ksh(quote.total)}</span>
+                                </span>
+                                <span className="mt-0.5 block text-[10px] leading-4 text-muted-foreground">
+                                  {quote.quoteCharter
+                                    ? quote.stageCharter
+                                      ? <>Driver fare {ksh(quote.driverFare)} + Mi-Reli fee {ksh(quote.platformFee)} = {ksh(quote.total)} · VAT {ksh(quote.vat)} withheld from driver fare</>
+                                      : <>Address charter {ksh(quote.driverFare)} + VAT {ksh(quote.vat)} · Mi-Reli fee included in the platform share</>
+                                    : <>{homePickup ? "Stage estimate · " : ""}Driver {ksh(quote.driverFare)}{quote.perRide ? " / ride" : " / seat"} + Mi-Reli {ksh(quote.platformFee)} = {ksh(quote.total)}{quote.perRide ? " / ride" : " / seat"}{homePickup && " · routed distance quote added"}</>}
+                                </span>
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                        {unpricedCount > 0 && (
+                          <span className="mt-2 block rounded-lg bg-amber-50 px-2.5 py-2 text-[10px] leading-4 text-amber-900">
+                            Fare details need confirmation for {unpricedCount} vehicle size{unpricedCount === 1 ? "" : "s"}.
+                          </span>
+                        )}
+                        {loading && <span className="sr-only">Checking matching rides.</span>}
                       </button>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="space-y-2 rounded-xl border bg-card px-3 py-3">
-                    <p className="text-xs text-muted-foreground">
-                      {tripsStatus === "error"
-                        ? "Vehicle availability could not load."
-                        : hasEligibleDrivers === false
-                          ? "No approved drivers are on duty for this departure yet."
-                          : "Cabs for this stop and train are still being confirmed."}
-                    </p>
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setTripRefreshKey((value) => value + 1)}
-                        className="text-xs font-medium text-primary underline underline-offset-4"
-                      >
-                        Check again
-                      </button>
-                      <a href="mailto:mirellisgr001@gmail.com" className="text-xs text-muted-foreground underline underline-offset-4">
-                        Contact support
-                      </a>
-                    </div>
+                    );
+                  })}
+                </div>
+                {tripsStatus === "error" && !loading && (
+                  <div className="flex items-center justify-between gap-3 rounded-xl border bg-card px-3 py-2.5 text-xs text-muted-foreground">
+                    <span>Vehicle availability could not load.</span>
+                    <button
+                      type="button"
+                      onClick={() => setTripRefreshKey((value) => value + 1)}
+                      className="shrink-0 font-medium text-primary underline underline-offset-4"
+                    >
+                      Check again
+                    </button>
                   </div>
                 )}
               </section>
@@ -1158,7 +1404,13 @@ export default function Home() {
                 <button
                   type="button"
                   aria-pressed={!charter}
-                  onClick={() => { setCharter(false); setHomePickup(false); }}
+                  onClick={() => {
+                    setCharter(false);
+                    setHomePickup(false);
+                    setSgrAddress(null);
+                    setSgrAddressText("");
+                    setSgrPinPicking(false);
+                  }}
                   className={cn("border-b-2 border-transparent p-3 text-left transition-colors", !charter ? "border-primary bg-primary/5" : "hover:border-primary/40")}
                 >
                   <span className="flex items-center gap-2">
@@ -1193,7 +1445,12 @@ export default function Home() {
                   <button
                     type="button"
                     aria-pressed={!homePickup}
-                    onClick={() => setHomePickup(false)}
+                    onClick={() => {
+                      setHomePickup(false);
+                      setSgrAddress(null);
+                      setSgrAddressText("");
+                      setSgrPinPicking(false);
+                    }}
                     className={cn("min-h-[60px] border-b-2 border-transparent px-2.5 py-2 text-left transition-colors", !homePickup ? "border-primary bg-primary/5" : "hover:border-primary/40")}
                   >
                     <span className="flex items-center gap-1.5 text-xs font-semibold">
@@ -1207,7 +1464,13 @@ export default function Home() {
                     type="button"
                     aria-pressed={homePickup}
                     disabled={!selectedPoint || (!charter && !offstageQuoteRouteIds.includes(selectedPoint.route.id))}
-                    onClick={() => setHomePickup(true)}
+                    onClick={() => {
+                      if (!homePickup) {
+                        setSgrAddress(null);
+                        setSgrAddressText("");
+                      }
+                      setHomePickup(true);
+                    }}
                     className={cn("min-h-[60px] border-b-2 border-transparent px-2.5 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-55 disabled:active:scale-100", homePickup ? "border-primary bg-primary/5" : "hover:border-primary/40")}
                   >
                     <span className="flex items-center gap-1.5 text-xs font-semibold">
@@ -1217,13 +1480,50 @@ export default function Home() {
                       {!selectedPoint
                         ? "Choose a designated stage first"
                         : charter
-                          ? "Charter · no extra distance fee"
+                          ? "Premium charter · destination price"
                           : offstageQuoteRouteIds.includes(selectedPoint.route.id)
                             ? "Shared ride · distance surcharge quoted from your address"
                             : "Address rides are not enabled for this route yet"}
                     </span>
                   </button>
                 </div>
+                {homePickup && charter && (
+                  <div className="space-y-2 rounded-xl border bg-card p-3">
+                    <Label htmlFor="sgr-charter-address" className="text-xs font-semibold">Where to?</Label>
+                    <Input
+                      id="sgr-charter-address"
+                      value={sgrAddressText}
+                      maxLength={200}
+                      autoComplete="street-address"
+                      onChange={(event) => {
+                        setSgrAddressText(event.target.value);
+                        setSgrAddress(null);
+                        setBookingStartError(null);
+                      }}
+                      placeholder="Search for an address, hotel or landmark"
+                    />
+                    <PassengerPlaceLookup address={sgrAddressText} onSelect={selectSgrAddress} />
+                    <Button
+                      type="button"
+                      variant={sgrPinPicking ? "default" : "outline"}
+                      className="min-h-11 rounded-full"
+                      onClick={() => {
+                        setBookingStartError(null);
+                        setSgrPinPicking((picking) => !picking);
+                      }}
+                    >
+                      <MapPin className="size-4" aria-hidden />
+                      {sgrPinPicking ? "Tap the map to place the pin" : "Pin destination on map"}
+                    </Button>
+                    <p role="status" className="text-[11px] leading-relaxed text-muted-foreground">
+                      {sgrPinPicking
+                        ? "Tap the map to set the exact destination."
+                        : sgrAddress
+                          ? `Destination selected: ${sgrAddress.address}. The premium price uses the nearest configured SGR stage; no distance surcharge is added.`
+                          : "Search for a place or pin your destination anywhere on the map."}
+                    </p>
+                  </div>
+                )}
               </fieldset>
 
               <div className="flex items-center justify-between rounded-xl border bg-card px-3.5 py-3">
@@ -1231,12 +1531,14 @@ export default function Home() {
                   <span className="block text-xs text-muted-foreground">
                     {homePickup && !charter
                       ? `Stage fare${seats > 1 ? ` · ${seats} seats` : ""} · distance quote added in booking`
-                      : `Estimated total${charter ? " · whole cab · VAT included" : seats > 1 ? ` · ${seats} seats` : ""}`}
+                      : `Estimated total${charter ? homePickup ? " · address charter · VAT added" : " · stage charter · VAT withheld from driver" : seats > 1 ? ` · ${seats} seats` : ""}`}
                   </span>
                   <span className="block text-[11px] text-muted-foreground">
                     {selectedPoint
                       ? charter
-                        ? `${ksh(farePreview.platformFee)} fee included in Mireli's 10% share`
+                        ? homePickup
+                          ? `${ksh(farePreview.platformFee)} fee included in Mireli's 10% share`
+                          : `${ksh(farePreview.platformFee)} Mi-Reli fee for the cab · VAT withheld from driver fare`
                         : selectedVehicleCategory && isPerRideVehicle(selectedVehicleCategory)
                           ? `${ksh(farePreview.platformFee)} Mi-Reli fee per ride`
                           : `${ksh(bookingFeeAmount)} × ${seats} seat${seats === 1 ? "" : "s"} = ${ksh(farePreview.platformFee)} Mi-Reli fee`
@@ -1362,8 +1664,8 @@ export default function Home() {
                   >
                     <CabCard
                       trip={trip}
-                      pointName={selectedPoint?.point.name}
-                      pointFare={selectedPoint?.point.fare}
+                      pointName={homePickup && charter && sgrAddress ? sgrAddress.name : pricingPoint?.name}
+                      pointFare={pricingPoint?.fare}
                       seats={seats}
                       charter={charter}
                       homePickup={homePickup}
@@ -1521,19 +1823,25 @@ function CabCard({
   const baseFare = approvedStageFare == null
     ? 0
     : charter
-      ? calculateCharterFare(trip.capacity, approvedStageFare)
+      ? homePickup
+        ? calculateCharterFare(trip.capacity, approvedStageFare)
+        : calculateStageCharterDriverFare(trip.capacity, approvedStageFare)
       : calculateSharedFare(approvedStageFare, trip.capacity, seats);
-  const vatAmount = charter ? calculateCharterVat(baseFare) : 0;
+  const vatAmount = charter
+    ? homePickup ? calculateCharterVat(baseFare) : calculateIncludedVat(baseFare)
+    : 0;
   // Shared door-to-door quotes use the server's routed distance and are
   // intentionally not estimated from the legacy fixed stage surcharge.
   const surcharge = 0;
-  const platformFee = calculateVehicleBookingFee({
-    cabType: trip.vehicle?.cabType,
-    configuredPerSeatFee: trip.platformFeeAmount,
-    seats,
-    charter,
-  });
-  const fare = baseFare + vatAmount + surcharge + (hasPoint && !charter ? platformFee : 0);
+  const platformFee = charter && !homePickup
+    ? (trip.platformFeeAmount ?? DEFAULT_BOOKING_FEE_AMOUNT) * trip.capacity
+    : calculateVehicleBookingFee({
+      cabType: trip.vehicle?.cabType,
+      configuredPerSeatFee: trip.platformFeeAmount ?? DEFAULT_BOOKING_FEE_AMOUNT,
+      seats,
+      charter,
+    });
+  const fare = baseFare + (charter ? homePickup ? vatAmount : platformFee : 0) + surcharge + (hasPoint && !charter ? platformFee : 0);
   const insufficientSeats = charter ? trip.seatsLeft !== trip.capacity : trip.seatsLeft < seats;
   const full = insufficientSeats || !trip.bookable || approvedStageFare === null;
 
@@ -1554,13 +1862,15 @@ function CabCard({
         </div>
         <div className="shrink-0 text-right">
           <div className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                {charter ? "Charter · incl. VAT" : homePickup ? "Stage fare + distance" : vehicleCategoryFromCabType(trip.vehicle?.cabType) && isPerRideVehicle(vehicleCategoryFromCabType(trip.vehicle?.cabType)) ? "Ride fare" : seats > 1 ? `${seats} seats` : "Fare"}
+                {charter ? homePickup ? "Address charter · VAT added" : "Stage charter · no VAT added" : homePickup ? "Stage fare + distance" : vehicleCategoryFromCabType(trip.vehicle?.cabType) && isPerRideVehicle(vehicleCategoryFromCabType(trip.vehicle?.cabType)) ? "Ride fare" : seats > 1 ? `${seats} seats` : "Fare"}
           </div>
           <div className="font-bold tabular-nums text-primary">{ksh(fare)}</div>
           {hasPoint && (
             <div className="text-[10px] text-muted-foreground">
               {charter
-                ? <>{ksh(platformFee)} fee in the 10% share · {ksh(vatAmount)} VAT</>
+                ? homePickup
+                  ? <>{ksh(platformFee)} fee in the 10% share · VAT {ksh(vatAmount)} added</>
+                  : <>{ksh(platformFee)} Mi-Reli fee · VAT {ksh(vatAmount)} withheld from driver fare</>
                 : isPerRideVehicle(vehicleCategoryFromCabType(trip.vehicle?.cabType))
                   ? `${ksh(platformFee)} Mi-Reli fee per ride`
                   : `${ksh(trip.platformFeeAmount)} × ${seats} Mi-Reli fee`}

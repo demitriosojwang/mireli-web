@@ -667,10 +667,11 @@ AWS EC2 is the intended web/API host; the local Docker stack is for testing only
 - [x] Allocate eligible drivers across every active route, matching the
   current operating policy.
 - [x] Show the KSh 50 Mireli fee per booked shared seat in the fare preview and checkout total.
-- [x] Price a private charter as vehicle capacity × (selected stage fare +
-  KSh 100 per vehicle seat). Mireli keeps 10% of the total, including the
-  recorded KSh 50 fee line; the driver receives the balance. Charters have no
-  distance surcharge.
+- [x] Price an approved-stage charter as vehicle capacity × (driver fare +
+  KSh 50 per seat). Withhold VAT from the driver-fare portion; do not add VAT
+  to the passenger total or apply an extra 10% commission. Custom-address
+  charters use the nearest configured SGR stage fare plus the existing premium
+  uplift and VAT treatment. Neither charter type adds a distance surcharge.
 - [x] Create/dispatch a driver payout after trip completion; retain queued and
   failed transfers for recovery.
 - [x] Restrict simulated callback and injected failure controls to local demo
@@ -861,8 +862,9 @@ the Cloudflare edge) unless marked `[ ]`.
   workflow. Use Admin → Routes to enter the owner-approved values.
 - [ ] Check each route for at least one non-terminus stage, valid fares, and
   coordinates before making it active.
-- [x] Apply the KSh 50 Mireli fee once per shared passenger seat; retain the
-  charter fee line inside Mireli's 10% share.
+- [x] Apply the KSh 50 Mireli fee per shared seat and per cab seat for approved-
+  stage charters; keep the single-fee platform-share treatment for premium
+  custom-address charters.
 
 ### Madaraka Express timetable
 

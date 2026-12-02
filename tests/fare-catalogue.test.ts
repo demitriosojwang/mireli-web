@@ -9,28 +9,28 @@ describe("owner-approved stage fare sheet", () => {
   });
 
   it("looks up approved fares case-insensitively and supports legacy spelling variants", () => {
-    expect(getApprovedStageFare("mtwapa")).toBe(400);
-    expect(getApprovedStageFare("Naivas Bamburi")).toBe(400);
-    expect(getApprovedStageFare("Diani Naivas")).toBe(500);
+    expect(getApprovedStageFare("mtwapa")).toBe(430);
+    expect(getApprovedStageFare("Naivas Bamburi")).toBe(430);
+    expect(getApprovedStageFare("Diani Naivas")).toBe(530);
     expect(getApprovedStageFare("unknown stop")).toBeNull();
   });
 
   it("resolves the published Hailed Ride spellings and their earlier variants", () => {
-    expect(getApprovedStageFare("Ananda Marga")).toBe(400);
-    expect(getApprovedStageFare("Ananda Magaya")).toBe(400);
-    expect(getApprovedStageFare("Kora Kiembeni")).toBe(400);
-    expect(getApprovedStageFare("Kona Kiembeni")).toBe(400);
-    expect(getApprovedStageFare("Mwambeni")).toBe(400);
-    expect(getApprovedStageFare("Mwenbeni")).toBe(400);
-    expect(getApprovedStageFare("ICC Junction")).toBe(400);
-    expect(getApprovedStageFare("GCC Junction")).toBe(400);
+    expect(getApprovedStageFare("Ananda Marga")).toBe(430);
+    expect(getApprovedStageFare("Ananda Magaya")).toBe(430);
+    expect(getApprovedStageFare("Kora Kiembeni")).toBe(430);
+    expect(getApprovedStageFare("Kona Kiembeni")).toBe(430);
+    expect(getApprovedStageFare("Mwambeni")).toBe(430);
+    expect(getApprovedStageFare("Mwenbeni")).toBe(430);
+    expect(getApprovedStageFare("ICC Junction")).toBe(430);
+    expect(getApprovedStageFare("GCC Junction")).toBe(430);
   });
 
   it("prices the 26 published stops at the owner's driver fare per seat", () => {
-    expect(getApprovedStageFare("Malindi")).toBe(700);
-    expect(getApprovedStageFare("Changamwe")).toBe(200);
-    expect(getApprovedStageFare("Mikindani")).toBe(250);
-    expect(getApprovedStageFare("Miritini")).toBe(250);
-    expect(getApprovedStageFare("Town (CBD) / Mwembe Tayari")).toBe(300);
+    expect(getApprovedStageFare("Malindi")).toBe(730);
+    expect(getApprovedStageFare("Changamwe")).toBe(230);
+    expect(getApprovedStageFare("Mikindani")).toBe(280);
+    expect(getApprovedStageFare("Miritini")).toBe(280);
+    expect(getApprovedStageFare("Town (CBD) / Mwembe Tayari")).toBe(330);
   });
 });

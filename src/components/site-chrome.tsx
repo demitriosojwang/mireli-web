@@ -207,9 +207,9 @@ function AboutSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (v: b
           <section className="space-y-1.5">
             <h3 className="text-base font-semibold">How fares and driver pay work</h3>
             <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
-              <li>Shared hailed rides charge the listed stage fare plus a KSh 60 Mi-Reli fee for each booked seat. Motorbike rides use their listed per-ride fare plus a KSh 100 fee.</li>
-              <li>Charter total is vehicle seat capacity × (the approved per-seat fare + KSh 100 per seat), with 16% VAT added on top. Mi-Reli keeps 10% of the charter fare.</li>
-              <li>Mireli keeps 10% of the charter total; the remaining 90% goes to the driver. Charters have no extra-distance surcharge.</li>
+              <li>Shared hailed rides charge the listed stage fare plus a KSh 50 Mi-Reli fee for each booked seat. Motorbike rides use their listed per-ride fare plus a KSh 100 fee.</li>
+              <li>Approved-stage charters charge vehicle capacity × (driver fare per seat + KSh 50 Mi-Reli fee). VAT is withheld from the driver-fare portion and is not added to the passenger total; stage charters have no extra 10% commission.</li>
+              <li>Custom-address charters use the nearest configured SGR stage fare plus the existing per-seat premium uplift. VAT is shown before confirmation; no distance surcharge is added.</li>
             </ul>
           </section>
 

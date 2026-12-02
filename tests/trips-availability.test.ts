@@ -45,7 +45,7 @@ beforeEach(() => {
   mocks.tripFindMany.mockResolvedValue([]);
   mocks.runOperationalTick.mockResolvedValue({});
   mocks.expireUnpaidBookingReservations.mockResolvedValue({ expired: 0, restoredCredit: 0 });
-  mocks.getConfig.mockResolvedValue({ bookingFeeAmount: 60, terminusArrivalBufferMinutes: 60 });
+  mocks.getConfig.mockResolvedValue({ bookingFeeAmount: 50, terminusArrivalBufferMinutes: 60 });
   mocks.evaluateDriverApplication.mockReturnValue({ eligible: true, reasons: [] });
 });
 
@@ -97,7 +97,7 @@ describe("customer trip availability", () => {
     expect(response.status).toBe(200);
     expect(result.hasEligibleDrivers).toBe(true);
     expect(result.trips).toHaveLength(1);
-    expect(result.trips[0]).toMatchObject({ seatsLeft: 3, platformFeeAmount: 60 });
+    expect(result.trips[0]).toMatchObject({ seatsLeft: 3, platformFeeAmount: 50 });
     expect(result.trips[0].train).toMatchObject({ id: "train-1", name: "Night Train", mtmTime: "03:55" });
     expect(result.trips[0]).not.toHaveProperty("stages");
     expect(result.trips[0]).not.toHaveProperty("points");

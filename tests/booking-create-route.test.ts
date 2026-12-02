@@ -118,7 +118,7 @@ beforeEach(() => {
     id: "route-1",
     active: true,
     charterPrice: 4200,
-    stages: [{ id: "stage-1", name: "Nyali", order: 1, fare: 500, homeSurcharge: 150 }],
+    stages: [{ id: "stage-1", name: "Nyali", order: 1, fare: 500, homeSurcharge: 150, lat: -4.02, lng: 39.71 }],
   });
   mocks.passengerFindUnique.mockResolvedValue({ id: "guest-1", phone: "guest-local-1" });
   mocks.creditFindMany.mockResolvedValue([]);
@@ -394,7 +394,7 @@ describe("booking creation with no driver supply", () => {
       data: expect.objectContaining({
         stageId: "stage-nearest",
         stageName: "Home drop-off · Nyali Centre area",
-        fareAmount: 600,
+        fareAmount: 630,
         platformFeeAmount: 50,
         homeSurcharge: 150,
         seats: 1,
@@ -456,26 +456,26 @@ describe("booking creation with no driver supply", () => {
     expect(mocks.audit).not.toHaveBeenCalled();
   });
 
-  it("prices a charter using the assigned vehicle capacity with the fee inside the total", async () => {
+  it("prices an approved-stage charter with a KSh 50 fee per cab seat and driver-paid VAT withholding", async () => {
     mocks.passengerFindUnique.mockResolvedValue({ id: "passenger-1", phone: "+254712345678" });
     mocks.routeFindUnique.mockResolvedValue({
       id: "route-1",
       active: true,
       charterPrice: 4200,
-      stages: [{ id: "stage-1", name: "Nyali", order: 1, fare: 400, homeSurcharge: 150 }],
+      stages: [{ id: "stage-1", name: "Mtwapa", order: 1, fare: 430, homeSurcharge: 0, lat: -3.95, lng: 39.74 }],
     });
     mocks.allocateBooking.mockResolvedValue({ tripId: "trip-1", note: "Charter allocated" });
     mocks.bookingFindUnique.mockResolvedValue({
       id: "booking-1",
       code: "MR-ABC123",
       status: "awaiting_payment",
-      fareAmount: 2320,
-      vatAmount: 320,
-      platformFeeAmount: 50,
+      fareAmount: 1920,
+      vatAmount: 237,
+      platformFeeAmount: 200,
       homeSurcharge: 0,
       creditApplied: 0,
-      cashDue: 2320,
-      stageName: "Nyali",
+      cashDue: 1920,
+      stageName: "Mtwapa",
       seats: 1,
       isCharter: true,
       passengerName: "Amina Wanjiru",
@@ -503,18 +503,22 @@ describe("booking creation with no driver supply", () => {
 
     expect(response.status).toBe(200);
     const payload = await response.json();
-    // Charter fare 2000 + 16% VAT (320) charged on top to the client.
-    expect(payload.booking.fareAmount).toBe(2320);
-    expect(payload.booking.vatAmount).toBe(320);
-    expect(payload.booking.baseFareAmount).toBe(2000);
-    expect(payload.booking.platformFeeAmount).toBe(50);
-    expect(payload.booking.cashDue).toBe(2320);
+    // 4 × (KSh 430 driver fare + KSh 50 fee); VAT is withheld from the
+    // driver's fare and does not increase the customer's KSh 1,920 total.
+    expect(payload.booking.fareAmount).toBe(1920);
+    expect(payload.booking.vatAmount).toBe(237);
+    expect(payload.booking.baseFareAmount).toBe(1720);
+    expect(payload.booking.platformFeeAmount).toBe(200);
+    expect(payload.booking.vatInclusive).toBe(true);
+    expect(payload.booking.cashDue).toBe(1920);
     expect(payload.booking.trip.driver).toBeNull();
     expect(mocks.bookingCreate).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
-        fareAmount: 2320,
-        vatAmount: 320,
-        cashDue: 2320,
+        charterPricingMode: "stage",
+        fareAmount: 1920,
+        vatAmount: 237,
+        platformFeeAmount: 200,
+        cashDue: 1920,
         passengerIdNumber: expect.stringMatching(/^mireli-pii:v1:/),
       }),
     }));
@@ -551,10 +555,32 @@ describe("booking creation with no driver supply", () => {
     expect(response.status).toBe(409); // The fixture has no assignable driver.
     expect(mocks.bookingCreate).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
-        fareAmount: 800, // ((approved KSh 400 - KSh 50) + KSh 50 fee) × 2 seats
+        fareAmount: 860, // ((approved KSh 430 - KSh 50) + KSh 50 fee) × 2 seats
         platformFeeAmount: 100,
         homeSurcharge: 0,
         seats: 2,
+      }),
+    }));
+  });
+
+  it("applies the per-seat platform fee and driver-paid VAT to a 10-seat stage charter", async () => {
+    mocks.passengerFindUnique.mockResolvedValue({ id: "passenger-1", phone: "+254712345678" });
+    mocks.tripFindUnique.mockResolvedValue({ capacity: 10, routeId: "route-1", direction: "FROM_TERMINUS", trainId: "train-1", shuttleSlotId: null, driver: { cabType: "Van" } });
+    mocks.routeFindUnique.mockResolvedValue({
+      id: "route-1",
+      active: true,
+      stages: [{ id: "stage-1", name: "Mtwapa", order: 1, fare: 430, homeSurcharge: 0, lat: -3.95, lng: 39.74 }],
+    });
+
+    await POST(request(validBookingBody({ isCharter: true })));
+
+    expect(mocks.bookingCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        charterPricingMode: "stage",
+        fareAmount: 4_300, // 10 × (KSh 380 driver fare + KSh 50 Mi-Reli fee)
+        vatAmount: 524, // extracted from 10 × KSh 380 driver fare only
+        platformFeeAmount: 500,
+        homeSurcharge: 0,
       }),
     }));
   });
@@ -575,29 +601,92 @@ describe("booking creation with no driver supply", () => {
     expect(mocks.getPublicPayOptions).not.toHaveBeenCalled();
   });
 
-  it("allows private charter addresses without a distance surcharge", async () => {
+  it("prices a private charter address from its nearest configured stage without a distance surcharge", async () => {
     mocks.passengerFindUnique.mockResolvedValue({ id: "passenger-1", phone: "+254712345678" });
+    mocks.routeFindUnique.mockResolvedValue({
+      id: "route-1",
+      active: true,
+      stages: [
+        { id: "stage-selected", name: "Mtwapa", order: 1, fare: 430, homeSurcharge: 0, lat: -3.95, lng: 39.74 },
+        { id: "stage-nearest", name: "Nyali Centre", order: 2, fare: 430, homeSurcharge: 0, lat: -4.02, lng: 39.71 },
+      ],
+    });
     await POST(request(validBookingBody({
+      stageId: "stage-selected",
       isCharter: true,
       homePickup: true,
       homeAddress: "12 Green Street, Nyali",
+      homeLocation: { lat: -4.02, lng: 39.71 },
     })));
 
     expect(mocks.bookingCreate).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ stageName: "Home drop-off · Nyali area", homeSurcharge: 0 }),
+      data: expect.objectContaining({
+        stageId: "stage-nearest",
+        stageName: "Home drop-off · Nyali Centre area",
+        homeAddress: "12 Green Street, Nyali",
+        homeLat: -4.02,
+        homeLng: 39.71,
+        charterPricingMode: "address_premium",
+        fareAmount: 2459,
+        vatAmount: 339,
+        homeSurcharge: 0,
+      }),
     }));
 
     mocks.bookingCreate.mockClear();
     mocks.tripFindUnique.mockResolvedValue({ capacity: 4, routeId: "route-1", direction: "TO_TERMINUS", trainId: "train-1", shuttleSlotId: null, driver: { cabType: "Car" } });
     await POST(request(validBookingBody({
+      stageId: "stage-selected",
       direction: "TO_TERMINUS",
       isCharter: true,
       homePickup: true,
       homeAddress: "12 Green Street, Nyali",
+      homeLocation: { lat: -4.02, lng: 39.71 },
     })));
 
     expect(mocks.bookingCreate).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ stageName: "Home pickup · Nyali area", homeSurcharge: 0 }),
+      data: expect.objectContaining({ stageId: "stage-nearest", stageName: "Home pickup · Nyali Centre area", charterPricingMode: "address_premium", homeSurcharge: 0 }),
+    }));
+  });
+
+  it("rejects charter addresses without a valid destination pin", async () => {
+    const response = await POST(request(validBookingBody({
+      isCharter: true,
+      homePickup: true,
+      homeAddress: "12 Green Street, Nyali",
+      homeLocation: { lat: -95, lng: 39.71 },
+    })));
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toContain("valid charter destination pin");
+    expect(mocks.bookingCreate).not.toHaveBeenCalled();
+  });
+
+  it("accepts custom charter pins outside Mombasa and prices from the nearest configured stage", async () => {
+    mocks.passengerFindUnique.mockResolvedValue({ id: "passenger-1", phone: "+254712345678" });
+    mocks.routeFindUnique.mockResolvedValue({
+      id: "route-1",
+      active: true,
+      stages: [
+        { id: "stage-selected", name: "Mtwapa", order: 1, fare: 430, homeSurcharge: 0, lat: -3.95, lng: 39.74 },
+        { id: "stage-nearest", name: "Nyali Centre", order: 2, fare: 430, homeSurcharge: 0, lat: -4.02, lng: 39.71 },
+      ],
+    });
+    await POST(request(validBookingBody({
+      stageId: "stage-selected",
+      isCharter: true,
+      homePickup: true,
+      homeAddress: "Custom destination",
+      homeLocation: { lat: -5, lng: 39.71 },
+    })));
+
+    expect(mocks.bookingCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        stageId: "stage-nearest",
+        homeLat: -5,
+        homeLng: 39.71,
+        charterPricingMode: "address_premium",
+      }),
     }));
   });
 
