@@ -27,6 +27,7 @@ function tripDto(t:TripRecord,driverId:string,eligible:boolean) {
     stages:t.route.stages.map(s=>({id:s.id,order:s.order,name:s.name,latitude:s.lat,longitude:s.lng})),
     passengers:active&&eligible?visibleBookings.map(b=>({id:b.id,name:b.passengerName||b.passenger.name||"Passenger",seats:b.seats,status:b.status,
       ...boardingCounts(b),stageId:b.stageId,stageName:b.stageName,homePickup:b.homePickup,homeAddress:contact?b.homeAddress:null,
+      homeLocation:contact&&b.isCharter&&b.homeLat!==null&&b.homeLng!==null?{lat:b.homeLat,lng:b.homeLng}:null,
       phone:contact?(b.passengerPhone||b.passenger.phone):null})):[],
     // Boarding codes are supplied by passengers, never returned on the manifest.
     contactAvailable:contact};

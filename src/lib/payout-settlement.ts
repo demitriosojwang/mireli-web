@@ -12,8 +12,9 @@ export function classifySubmission(result:daraja.DarajaResultCode):"completed"|"
   return "ambiguous";
 }
 export function calculateSettlement(total:number,surcharge:number,platformFee:number,rateBps:number,isCharter:boolean,vatAmount=0) {
-  // Subtract VAT before splitting the fare. Charter VAT is added on top; the
-  // motorbike and tuk-tuk schedules include VAT in the driver's gross fare.
+  // Subtract VAT withheld from driver fares before the payout split. Premium
+  // address charters store their customer-paid VAT separately; stage charters
+  // and per-ride vehicles extract inclusive VAT from driver fare.
   const fareBase=total-vatAmount;
   if(!Number.isSafeInteger(total) || total<0 || !Number.isSafeInteger(vatAmount) || vatAmount<0 || vatAmount>total ||
     !Number.isSafeInteger(surcharge) || surcharge<0 || surcharge>fareBase ||
@@ -21,9 +22,9 @@ export function calculateSettlement(total:number,surcharge:number,platformFee:nu
     rateBps<0 || rateBps>10000 || !Number.isSafeInteger((fareBase-surcharge)*rateBps))
     throw new DriverError(409,"INVALID_LEDGER","Settlement requires finance review.");
   const gross=fareBase;
-  // The charter's platform share is calculated on the entire charter fare,
-  // including one fee line embedded in it. Record the fee separately and
-  // deduct it from commission so the passenger is never charged twice.
+  // Premium address charters calculate Mireli's share on the charter fare,
+  // including one embedded fee line. Approved-stage charters pass false here:
+  // their per-seat fee is deducted directly and carries no extra commission.
   const platformShare=isCharter ? calculateCharterPlatformShare(fareBase-surcharge,rateBps) : platformFee;
   if(isCharter && platformShare<platformFee)
     throw new DriverError(409,"INVALID_LEDGER","Charter fare is too low to include Mireli's fee within the platform share.");

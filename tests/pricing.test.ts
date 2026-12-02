@@ -39,15 +39,15 @@ describe("shared off-stage surcharge", () => {
     expect(calculateSharedOffstageFare(400, 6_000, 1)).toEqual({
       surchargePerSeat: 150,
       totalSurcharge: 150,
-      platformFeeAmount: 60,
+      platformFeeAmount: 50,
       driverPayoutAmount: 550,
-      totalAmount: 610,
+      totalAmount: 600,
     });
     expect(calculateSharedOffstageFare(400, 6_000, 3)).toMatchObject({
       totalSurcharge: 450,
-      platformFeeAmount: 180,
+      platformFeeAmount: 150,
       driverPayoutAmount: 1_650,
-      totalAmount: 1_830,
+      totalAmount: 1_800,
     });
   });
 

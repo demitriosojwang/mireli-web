@@ -446,7 +446,7 @@ export async function executeCancellation(params: {
         entry.homeSurchargeAmount,
         entry.platformFeeAmount,
         Math.round(cfgC.commissionRate * 10000),
-        booking.isCharter,
+        booking.isCharter && booking.charterPricingMode !== "stage",
         entry.vatAmount,
       );
       const platformRetained = split.commission + split.platformFee;
@@ -576,7 +576,7 @@ export async function settleCompletedTrip(tx:Prisma.TransactionClient,tripId:str
     for(const booking of trip.bookings) {
       const entry=booking.ledgerEntry;
       if(booking.status!=="boarded" || !entry || entry.status!=="held")continue;
-      const split=calculateSettlement(entry.totalAmount,entry.homeSurchargeAmount,entry.platformFeeAmount,Math.round(commissionRate*10000),booking.isCharter,entry.vatAmount);
+      const split=calculateSettlement(entry.totalAmount,entry.homeSurchargeAmount,entry.platformFeeAmount,Math.round(commissionRate*10000),booking.isCharter&&booking.charterPricingMode!=="stage",entry.vatAmount);
       // A partially boarded party needs an explicit operations decision about its fare.
       // Preserve the held funds and show the unsettled statement without guessing a refund policy.
       const needsReview=booking.noShowSeats>0;

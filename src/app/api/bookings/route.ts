@@ -9,13 +9,14 @@ import { generateBookingCode, getPublicPayOptions, toMpesaMsISDN } from "@/lib/d
 import { nairobiDate, nairobiDayRange } from "@/lib/nairobi-time";
 import { isBookingReadyForPayment } from "@/lib/booking-payment-eligibility";
 import { attemptBookingTicketEmail } from "@/lib/booking-ticket-email";
-import { calculateCharterFare, calculateCharterPlatformShare } from "@/lib/charter-pricing";
+import { calculateCharterFare, calculateCharterPlatformShare, calculateStageCharterDriverFare } from "@/lib/charter-pricing";
 import { calculateCharterVat, calculateIncludedVat } from "@/lib/charter-vat";
 import { calculateBookingFeeAmount, calculateSharedFare, calculateSharedOffstageFare } from "@/lib/pricing";
 import { isOffstageQuoteRouteEnabled, OffstageQuoteError, quoteOffstageAddress } from "@/lib/offstage-quote";
 import { getApprovedStageFare } from "@/lib/fare-catalogue";
 import { bookingFeePerUnit, bookingFeeUnits, getStageFareForVehicle, isPerRideVehicle } from "@/lib/vehicle-fares";
 import { vehicleCategoryFromCabType } from "@/lib/vehicle-types";
+import { isValidGeoLocation, nearestConfiguredStage } from "@/lib/offstage-quote-core";
 import { expireUnpaidBookingReservations } from "@/lib/unpaid-booking-expiry";
 import { assertPassengerPiiEncryptionReady, encryptPassengerIdNumber } from "@/lib/passenger-pii";
 import { MIRELI_SUPPORT_PHONE_E164 } from "@/lib/support";
@@ -154,6 +155,7 @@ export async function POST(req: NextRequest) {
     stageId,
     homePickup = false,
     homeAddress,
+    homeLocation,
     locationQuoteConsent,
     seats = 1,
     isCharter = false,
@@ -249,8 +251,26 @@ export async function POST(req: NextRequest) {
   if (!stage) {
     return NextResponse.json({ error: "Choose a published pickup or drop-off stop." }, { status: 409 });
   }
+  let charterDestination: { latitude: number; longitude: number } | null = null;
   if (homePickup && (!homeAddress || typeof homeAddress !== "string" || homeAddress.trim().length < 5 || homeAddress.trim().length > 200)) {
     return NextResponse.json({ error: "Enter an address between 5 and 200 characters." }, { status: 400 });
+  }
+  if (homePickup && isCharter) {
+    const location = typeof homeLocation === "object" && homeLocation !== null
+      ? homeLocation as Record<string, unknown>
+      : null;
+    const latitude = location?.lat;
+    const longitude = location?.lng;
+    if (typeof latitude !== "number" || typeof longitude !== "number" ||
+        !isValidGeoLocation({ latitude, longitude })) {
+      return NextResponse.json({ error: "Choose a valid charter destination pin." }, { status: 400 });
+    }
+    charterDestination = { latitude, longitude };
+    const nearestStage = nearestConfiguredStage(route.stages, charterDestination);
+    if (!nearestStage) {
+      return NextResponse.json({ error: "This SGR route does not have complete configured stage fares and coordinates for address charters yet." }, { status: 409 });
+    }
+    stage = route.stages.find((candidate) => candidate.id === nearestStage.id) ?? stage;
   }
   if (homePickup && !isCharter && locationQuoteConsent !== true) {
     return NextResponse.json({ error: "Agree to the one-time location quote to continue with an off-stage shared ride." }, { status: 400 });
@@ -263,7 +283,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Quote from the exact selected cab. Motorbikes use the per-ride fare and
-  // KSh 100 ride fee; the hailed schedule is per seat with a KSh 60 fee.
+  // KSh 100 ride fee; the hailed schedule is per seat with a KSh 50 fee.
   const selectedTrip = await db.trip.findUnique({
     where: { id: tripId },
     select: {
@@ -375,13 +395,17 @@ export async function POST(req: NextRequest) {
   try {
     if (!offstageQuote) {
       fare = isCharter
-        ? calculateCharterFare(selectedTrip.capacity, stageFare)
+        ? homePickup
+          ? calculateCharterFare(selectedTrip.capacity, stageFare)
+          : calculateStageCharterDriverFare(selectedTrip.capacity, stageFare)
         : calculateSharedFare(stageFare, selectedTrip.capacity, tripSeats);
-      platformFeeAmount = calculateBookingFeeAmount(
-        feePerUnit,
-        bookingFeeUnits(vehicleCategory, tripSeats, isCharter),
-        isCharter,
-      );
+      platformFeeAmount = isCharter && !homePickup
+        ? calculateBookingFeeAmount(feePerUnit, selectedTrip.capacity)
+        : calculateBookingFeeAmount(
+          feePerUnit,
+          bookingFeeUnits(vehicleCategory, tripSeats, isCharter),
+          isCharter,
+        );
     }
   } catch {
     return NextResponse.json(
@@ -392,24 +416,29 @@ export async function POST(req: NextRequest) {
   // Private charters may use the passenger's desired address without an extra
   // mileage charge. Shared off-stage bookings use a server-only route quote;
   // ignore the legacy per-stage fixed surcharge because it is not distance-based.
-  let total = fare + homeSurcharge + (isCharter ? 0 : platformFeeAmount);
+  const approvedStageCharter = isCharter && !homePickup;
+  let total = fare + homeSurcharge + (isCharter && homePickup ? 0 : platformFeeAmount);
 
   // Charter VAT: the client incurs the 16% VAT on top of the charter fare.
   // It is recorded separately and never enters the driver's settlement base.
   let vatAmount = 0;
-  const vatInclusive = usesPerRideSchedule && !isCharter;
+  const vatInclusive = (usesPerRideSchedule && !isCharter) || approvedStageCharter;
   if (vatInclusive) {
-    vatAmount = calculateIncludedVat(fare + homeSurcharge);
+    // For an approved-stage charter, VAT is withheld from the driver's stage
+    // fare only; Mi-Reli's per-seat fee is outside the VAT base.
+    vatAmount = calculateIncludedVat(approvedStageCharter ? fare : fare + homeSurcharge);
   }
   if (isCharter) {
-    if (calculateCharterPlatformShare(fare, Math.round(cfg.commissionRate * 10000)) < platformFeeAmount) {
-      return NextResponse.json(
-        { error: "This vehicle's charter fare cannot cover the booking fee. Choose another cab." },
-        { status: 409 },
-      );
+    if (!approvedStageCharter) {
+      if (calculateCharterPlatformShare(fare, Math.round(cfg.commissionRate * 10000)) < platformFeeAmount) {
+        return NextResponse.json(
+          { error: "This vehicle's charter fare cannot cover the booking fee. Choose another cab." },
+          { status: 409 },
+        );
+      }
+      vatAmount = calculateCharterVat(fare + homeSurcharge);
+      total = fare + homeSurcharge + vatAmount;
     }
-    vatAmount = calculateCharterVat(fare + homeSurcharge);
-    total = fare + homeSurcharge + vatAmount;
   }
 
   // ── Guest rule: 1 seat, 1 booking — no login required. Anything more needs
@@ -482,8 +511,11 @@ export async function POST(req: NextRequest) {
         : stage.name,
       homePickup,
       homeAddress: homePickup ? String(homeAddress).slice(0, 200) : null,
+      homeLat: charterDestination?.latitude ?? null,
+      homeLng: charterDestination?.longitude ?? null,
       seats: isCharter ? 1 : tripSeats,
       isCharter,
+      charterPricingMode: isCharter ? (homePickup ? "address_premium" : "stage") : null,
       // Charter fare was calculated from the exact selected vehicle before
       // creating the draft; allocation is pinned to that same trip.
       fareAmount: total,

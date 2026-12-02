@@ -42,7 +42,7 @@ describe("public customer stop search", () => {
     const response = await GET(request("mtwapa"));
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ points: [{ ...point, fare: 400 }], hasMore: false });
+    expect(await response.json()).toEqual({ points: [{ ...point, fare: 430 }], hasMore: false });
     expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         order: { gt: 0 },
@@ -69,7 +69,7 @@ describe("public customer stop search", () => {
     const response = await GET(request("naivas bamburi"));
 
     expect(await response.json()).toMatchObject({
-      points: [{ id: "stage-legacy", name: "Naivas Bamburi", fare: 400 }],
+      points: [{ id: "stage-legacy", name: "Naivas Bamburi", fare: 430 }],
     });
   });
 

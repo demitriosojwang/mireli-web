@@ -67,6 +67,42 @@ describe("driver passenger manifest visibility", () => {
       }),
     }));
     expect(result.trips[0].passengers.map((passenger) => passenger.id)).toEqual(["paid-booking"]);
+    expect(result.trips[0].passengers[0].homeLocation).toBeNull();
     expect(JSON.stringify(result.trips)).not.toContain("Unpaid Passenger");
+  });
+
+  it("exposes a charter destination pin only after the driver can see passenger contact details", async () => {
+    mocks.tripFindMany.mockResolvedValueOnce([{
+      id: "trip-1",
+      status: "scheduled",
+      departureAt: new Date("2026-11-01T08:00:00Z"),
+      capacity: 4,
+      direction: "FROM_TERMINUS",
+      route: { name: "North Coast", stages: [] },
+      driverProgress: [{ driverId: "driver-1", phase: "accepted", version: 1 }],
+      bookings: [{
+        id: "charter-booking",
+        status: "confirmed",
+        isCharter: true,
+        homePickup: true,
+        homeAddress: "Pinned destination near Nyali",
+        homeLat: -4.02,
+        homeLng: 39.71,
+        seats: 1,
+        boardedSeats: 0,
+        noShowSeats: 0,
+        passengerName: "Paid Passenger",
+        passengerPhone: "+254712345678",
+        passenger: { name: "Paid Passenger", phone: "+254712345678" },
+      }],
+    }]);
+
+    const result = await driverTrips("driver-1");
+
+    expect(result.trips[0].passengers[0]).toMatchObject({
+      homePickup: true,
+      homeAddress: "Pinned destination near Nyali",
+      homeLocation: { lat: -4.02, lng: 39.71 },
+    });
   });
 });

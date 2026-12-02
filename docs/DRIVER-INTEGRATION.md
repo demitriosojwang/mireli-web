@@ -14,18 +14,25 @@ VM access, build-flavor, and release rules.
 - Shared ride: listed stage fare × booked seats, plus KSh 50 for each booked
   seat. The fee is retained by Mireli and deducted from the driver's settlement.
   There is no percentage commission on shared rides; vehicle capacity does not
-  change the approved stage fare.
-- Private charter: assigned vehicle capacity × (selected stage fare + KSh 100
-  per vehicle seat). The KSh 50 fee is included inside Mireli's 10% share; it
-  is not added again. For a 4-seat vehicle and KSh 400 stage fare, the total is
-  KSh 2,000, Mireli's total share is KSh 200, and the driver receives KSh 1,800.
+  change the approved stage fare for 4/7-seat cabs. For 10/11-seat cabs, reduce
+  the driver fare by at least KSh 50 per seat; keep Mireli's KSh 50 fee unchanged.
+- Approved-stage charter: vehicle capacity × (driver fare per seat + KSh 50
+  Mireli fee per seat). VAT is withheld from the driver-fare portion and is not
+  added to the passenger total; there is no extra 10% commission. For a 4-seat
+  cab and KSh 430 driver fare, the passenger pays KSh 1,920, KSh 237 VAT and
+  KSh 200 in fees are withheld, and the driver receives KSh 1,483.
+- Custom-address charter: use the nearest configured SGR stage fare plus the
+  existing KSh 100 per-seat premium uplift. The fare has no distance surcharge.
+  It retains the custom charter commission and VAT treatment; do not substitute
+  the approved-stage formula.
 - Shared off-stage pickup/drop-off, once enabled, uses (road kilometres ÷ 2) ×
-  KSh 50. For a KSh 400 stage fare and 6 km, the KSh 150 surcharge makes the
-  passenger total KSh 600 and driver share KSh 550. Round fractional results to
+  KSh 50. For a KSh 430 stage fare and 6 km, the KSh 150 surcharge plus the
+  KSh 50 platform fee makes the passenger total KSh 630 and driver share KSh 580. Round fractional results to
   the nearest whole shilling, with .50 rounding up. The full surcharge goes to the driver. This
   option remains closed until approved stage coordinates and a trusted
   server-side road-distance quote are available. A private charter can use the
-  passenger's address with no extra-distance fee.
+  passenger's pinned address with no extra-distance fee; its fare uses the
+  nearest configured stage as the price reference.
 - Driver payout is created and dispatched only after trip completion. The API's
   server-calculated earnings and payout fields are authoritative; Android must
   not recalculate fares, commission, or net payout locally.
