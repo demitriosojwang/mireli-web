@@ -585,6 +585,11 @@ export default function Home() {
   const routeTrips = useMemo(() => queryKey && loadedQuery === queryKey
     ? (trips ?? []).filter((trip) => trip.train?.id === trainKey && trip.routeId === selectedPoint?.route.id)
     : [], [trips, trainKey, loadedQuery, queryKey, selectedPoint]);
+  const otherBookableRoutes = queryKey && queryKey === loadedQuery
+    ? Array.from(new Map((trips ?? [])
+      .filter((trip) => trip.bookable && trip.train?.id === trainKey && trip.routeId !== selectedPoint?.route.id)
+      .map((trip) => [trip.routeId, { id: trip.routeId, name: trip.routeName }])).values())
+    : [];
 
   // Use the published stage lookup and the selected trip's configured service fee.
   // Routed address charges are available during checkout.
@@ -713,6 +718,23 @@ export default function Home() {
     pointPickerTrigger.current?.focus();
   }
 
+  function checkTomorrow() {
+    const tomorrow = todayStr(1);
+    const train = timetable.find((candidate) => candidate.id === trainKey);
+    const serviceDate = direction === "FROM_TERMINUS" && train
+      ? addNairobiDays(tomorrow, -train.destDayOffset)
+      : tomorrow;
+    const sameTrainRuns = train?.serviceDays.includes(nairobiWeekday(serviceDate));
+    setPickupMode("later");
+    setDate(tomorrow);
+    setTrainKey(sameTrainRuns ? trainKey : null);
+    setJourneyCollapsed(Boolean(sameTrainRuns));
+    setCharter(false);
+    setHomePickup(false);
+    setSgrPinPicking(false);
+    setBookingStartError(null);
+  }
+
   function selectSgrStop(point: PointSearchResult) {
     setBookingStartError(null);
     setSgrAddress(null);
@@ -747,14 +769,20 @@ export default function Home() {
   }
 
   const airportMode = destinationType === "airport";
+  const compactSgrBooking = !airportMode && bookingCatalogueView !== "closed";
   const visibleAirportMap = airportMode ? airportMap : null;
   const showMobileMap = sgrMapExpanded || sgrPinPicking;
   const sgrPrivatePin = homePickup ? sgrAddress : null;
   const selectedSgrPin = sgrPrivatePin ?? mapStops.find((stop) => stop.id === selectedPoint?.point.id);
   const sgrMapPins = useMemo(() => sgrPrivatePin ? [...mapStops, sgrPrivatePin] : mapStops, [mapStops, sgrPrivatePin]);
 
+  function toggleSgrMap() {
+    flushSync(() => setSgrMapExpanded((expanded) => !expanded));
+    if (!showMobileMap) rideMapPanel.current?.scrollIntoView({ block: "start" });
+  }
+
   return (
-    <div className={cn("flex min-h-dvh flex-col", showBookingAction ? "bg-card" : "bg-background")}>
+    <div className={cn("flex min-h-dvh flex-col", compactSgrBooking ? "bg-card" : "bg-background")}>
       <SiteHeader />
 
       <div className="mx-auto w-full max-w-md space-y-3 px-4 pt-3 sm:max-w-2xl sm:px-6 lg:max-w-5xl">
@@ -829,7 +857,7 @@ export default function Home() {
           ref={rideMapPanel}
           className={cn(
             "scroll-mt-20 lg:sticky lg:top-20 lg:col-start-1 lg:row-start-1 lg:row-span-2",
-            showBookingAction && !showMobileMap && "hidden lg:block",
+            compactSgrBooking && !showMobileMap && "hidden lg:block",
           )}
         >
           <PickupMap
@@ -857,7 +885,7 @@ export default function Home() {
                 ? "Tap the map to pin your charter destination."
                 : sgrPrivatePin?.name ?? selectedPoint?.point.name ?? "Tap a stop or search by name."}
             heightClassName={cn(
-              showBookingAction ? "h-40 sm:h-52 lg:h-[min(62vh,540px)]" : "h-64 supports-[height:1svh]:h-[clamp(240px,42svh,420px)] lg:h-[min(62vh,540px)]",
+              compactSgrBooking ? "h-40 sm:h-52 lg:h-[min(62vh,540px)]" : "h-64 supports-[height:1svh]:h-[clamp(240px,42svh,420px)] lg:h-[min(62vh,540px)]",
               showBookingAction && !sgrPinPicking && "max-sm:h-32",
             )}
           />
@@ -896,10 +924,7 @@ export default function Home() {
                     aria-expanded={showMobileMap}
                     className="min-h-11 px-2 text-primary lg:hidden"
                     disabled={sgrPinPicking}
-                    onClick={() => {
-                      flushSync(() => setSgrMapExpanded((expanded) => !expanded));
-                      if (!showMobileMap) rideMapPanel.current?.scrollIntoView({ block: "start" });
-                    }}
+                    onClick={toggleSgrMap}
                   >
                     {showMobileMap ? "Hide map" : "Map"}
                   </Button>
@@ -969,6 +994,23 @@ export default function Home() {
               </section>
             ) : (
             <div className="space-y-4" hidden={journeyStepDone}>
+            <div className="flex items-start justify-between gap-2 border-b pb-3">
+              <div className="min-w-0">
+                <h1 className="text-xl font-semibold tracking-tight">Plan your SGR ride</h1>
+                <p className="mt-1 text-sm text-muted-foreground">Choose a train and stop to see vehicles and fares.</p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                aria-controls="ride-map-panel"
+                aria-expanded={showMobileMap}
+                className="min-h-11 shrink-0 px-2 text-primary lg:hidden"
+                onClick={toggleSgrMap}
+              >
+                {showMobileMap ? "Hide map" : "Map"}
+              </Button>
+            </div>
             {/* Pickup mode: now vs. schedule later */}
             <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Pickup timing">
               <button
@@ -977,7 +1019,7 @@ export default function Home() {
                 aria-checked={pickupMode === "now"}
                 onClick={() => { setPickupMode("now"); setBookingStartError(null); }}
                 className={cn(
-                  "flex items-center gap-2 rounded-2xl border px-3.5 py-3 text-left transition-all duration-200",
+                  "flex min-h-[3.25rem] items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors motion-reduce:transition-none",
                   pickupMode === "now"
                     ? "mireli-pill-active"
                     : "border-border bg-card hover:border-accent/30 hover:bg-accent/10 hover:shadow-sm",
@@ -1002,7 +1044,7 @@ export default function Home() {
                   setBookingStartError(null);
                 }}
                 className={cn(
-                  "flex items-center gap-2 rounded-2xl border px-3.5 py-3 text-left transition-all duration-200",
+                  "flex min-h-[3.25rem] items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors motion-reduce:transition-none",
                   pickupMode === "later"
                     ? "mireli-pill-active"
                     : "border-border bg-card hover:border-accent/30 hover:bg-accent/10 hover:shadow-sm",
@@ -1243,6 +1285,16 @@ export default function Home() {
                 estimate={addressStageEstimate}
                 onEdit={editJourney}
                 onRefresh={refreshTrips}
+                onTomorrow={date === today ? checkTomorrow : undefined}
+                otherRoutes={otherBookableRoutes}
+                onOtherRoute={(routeName) => {
+                  editJourney();
+                  setPointSearch(routeName.slice(0, MAX_STAGE_SEARCH_LENGTH));
+                  setPointMatches([]);
+                  setPointSearchStatus("loading");
+                  setPointSearchHasMore(false);
+                  setPointPickerOpen(true);
+                }}
                 onSelect={({ id, category }) => {
                   if (!vehicleSelectionKey) return;
                   setVehicleChoice({ key: vehicleSelectionKey, optionId: id, category });

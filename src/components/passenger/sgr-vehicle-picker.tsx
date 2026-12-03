@@ -74,12 +74,15 @@ function VehicleRow({ choice, selected, onSelect, estimate }: {
   );
 }
 
-export function SgrVehiclePicker({ choices, selectedId, onSelect, onEdit, onRefresh, status, estimate }: {
+export function SgrVehiclePicker({ choices, selectedId, onSelect, onEdit, onRefresh, onTomorrow, otherRoutes, onOtherRoute, status, estimate }: {
   choices: SgrVehicleChoice[];
   selectedId: string | null;
   onSelect: (choice: SgrVehicleChoice) => void;
   onEdit: () => void;
   onRefresh: () => void;
+  onTomorrow?: () => void;
+  otherRoutes: { id: string; name: string }[];
+  onOtherRoute: (routeName: string) => void;
   status: "departure" | "loading" | "error" | "ready";
   estimate: boolean;
 }) {
@@ -114,9 +117,22 @@ export function SgrVehiclePicker({ choices, selectedId, onSelect, onEdit, onRefr
               : "No bookable vehicles serve this stop for the selected departure."}
           </p>
           <div className="mt-1 flex flex-wrap gap-2">
+            {status === "ready" && onTomorrow && <Button type="button" className="min-h-11" onClick={onTomorrow}>Check tomorrow</Button>}
             {status !== "error" && <Button type="button" variant="ghost" className="min-h-11 px-2 text-primary" onClick={onEdit}>Edit journey</Button>}
             {status !== "departure" && <Button type="button" variant="ghost" className="min-h-11 px-2 text-primary" onClick={onRefresh}>Refresh availability</Button>}
           </div>
+          {status === "ready" && otherRoutes.length > 0 && (
+            <div className="mt-2">
+              <p className="text-sm text-muted-foreground">This departure has rides on {otherRoutes.length === 1 ? "another route" : "other routes"}.</p>
+              <div className="mt-1 flex flex-wrap gap-2">
+                {otherRoutes.map(({ id, name }) => (
+                  <Button key={id} type="button" variant="outline" className="min-h-11" onClick={() => onOtherRoute(name)}>
+                    {name.replace(/^Mombasa Terminus\s*[·↔–—-]\s*/, "")}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <>
