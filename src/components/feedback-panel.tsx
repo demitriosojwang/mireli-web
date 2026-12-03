@@ -72,6 +72,7 @@ export function FeedbackPanel() {
       {/* Edge tab — always visible when collapsed, clear of the safe areas */}
       {!open && (
         <button
+          data-floating-feedback
           type="button"
           onClick={openPanel}
           aria-label="Give feedback or report a problem"
@@ -84,6 +85,7 @@ export function FeedbackPanel() {
 
       {open && (
         <div
+          data-floating-feedback
           role="dialog"
           aria-label="Feedback panel"
           className="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-md rounded-2xl border bg-card p-4 shadow-2xl sm:left-auto sm:right-4 sm:mx-0 sm:w-96"

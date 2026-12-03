@@ -284,3 +284,6 @@
     font-size: 16px;
   }
 }
+body:has([data-sgr-vehicle-booking]) [data-floating-feedback] {
+  display: none;
+}

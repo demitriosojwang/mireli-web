@@ -2,7 +2,7 @@
 
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Calendar as CalendarIcon, ChevronDown, Minus, Plus, Users } from "lucide-react";
+import { Calendar as CalendarIcon, ChevronDown, Minus, Plus } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { TRIP_STATUS_LABELS } from "@/components/status-badges";
@@ -205,43 +205,32 @@ export function SeatStepper({ value, min = 1, max = 14, onChange }: {
   const canInc = value < max;
 
   return (
-    <div className="flex items-center justify-between gap-3 rounded-lg border bg-card p-3">
-      <div className="flex min-w-0 items-center gap-2">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10">
-          <Users className="h-4 w-4 text-primary" />
-        </div>
-        <div className="min-w-0">
-          <div className="text-sm font-medium">Passengers</div>
-        </div>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
+    <div role="group" aria-label="Passenger quantity" className="flex shrink-0 items-center gap-1">
         <button
+          type="button"
           onClick={() => onChange(value - 1)}
           disabled={!canDec}
           className={cn(
-            "flex h-9 w-9 items-center justify-center rounded-full border transition-all",
+            "grid size-11 place-items-center rounded-full border transition-colors motion-reduce:transition-none",
             canDec ? "border-border bg-background hover:bg-accent active:scale-[0.97] active:duration-75 hover:text-accent-foreground" : "cursor-not-allowed border-muted bg-muted opacity-40",
           )}
-          aria-label="Decrease"
+          aria-label="Decrease passengers"
         >
           <Minus className="h-4 w-4" />
         </button>
-        <div className="w-10 text-center">
-          <div className="text-xl font-bold leading-none tabular-nums">{value}</div>
-          <div className="mt-0.5 text-[9px] uppercase tracking-wide text-muted-foreground">{value === 1 ? "seat" : "seats"}</div>
-        </div>
+        <output className="w-8 text-center text-base font-semibold tabular-nums">{value}</output>
         <button
+          type="button"
           onClick={() => onChange(value + 1)}
           disabled={!canInc}
           className={cn(
-            "flex h-9 w-9 items-center justify-center rounded-full border transition-all",
+            "grid size-11 place-items-center rounded-full border transition-colors motion-reduce:transition-none",
             canInc ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90 active:scale-[0.97] active:duration-75" : "cursor-not-allowed border-muted bg-muted opacity-40",
           )}
-          aria-label="Increase"
+          aria-label="Increase passengers"
         >
           <Plus className="h-4 w-4" />
         </button>
-      </div>
     </div>
   );
 }
