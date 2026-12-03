@@ -312,6 +312,177 @@
     font-size: 16px;
   }
 }
-body:has([data-sgr-vehicle-booking], [data-sgr-map-active]) [data-floating-feedback] {
+body:has([data-map-workspace]) [data-floating-feedback] {
   display: none;
+}
+
+.journey-workspace {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  height: 100dvh;
+  min-height: 20rem;
+  overflow: hidden;
+  background: var(--muted);
+}
+
+.journey-map-surface {
+  position: absolute;
+  inset: 0;
+}
+
+.journey-floating-header {
+  position: absolute;
+  z-index: 20;
+  top: max(.625rem, env(safe-area-inset-top));
+  right: max(.75rem, env(safe-area-inset-right));
+  left: max(.75rem, env(safe-area-inset-left));
+}
+
+.journey-sheet {
+  position: absolute;
+  z-index: 10;
+  inset: auto 0 0;
+  display: flex;
+  flex-direction: column;
+  height: clamp(10rem, var(--journey-sheet-size), calc(100% - var(--journey-header-size) - .5rem));
+  max-height: calc(100% - var(--journey-header-size) - .5rem);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 1.25rem 1.25rem 0 0;
+  box-shadow: 0 -3px 18px oklch(0.24 .04 250 / .11);
+  transition: height 180ms ease-out;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.journey-grip {
+  position: relative;
+  display: grid;
+  min-height: 2.75rem;
+  flex-shrink: 0;
+  place-items: center;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.journey-sheet-summary {
+  flex: none;
+  padding-inline: 1rem;
+}
+
+.journey-sheet-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: .5rem 1rem 1rem;
+}
+
+.journey-sheet-action {
+  margin-top: auto;
+  flex: none;
+}
+
+[data-sheet-snap="0"] .journey-sheet-content {
+  visibility: hidden;
+}
+
+[data-sheet-dragging] .journey-sheet {
+  transition: none;
+}
+
+.journey-map-surface .maplibregl-ctrl-top-right {
+  top: calc(var(--journey-header-size) + .4rem);
+  right: calc(var(--journey-panel-inset) + .25rem);
+}
+
+.journey-map-surface .maplibregl-ctrl-bottom-right {
+  right: var(--journey-panel-inset);
+  bottom: var(--journey-sheet-inset);
+}
+
+[data-sheet-snap="2"] .journey-map-tools,
+[data-sheet-snap="2"] .journey-map-surface .maplibregl-ctrl-top-right {
+  visibility: hidden;
+}
+
+@media (min-width: 64rem) {
+  .journey-floating-header { right: auto; width: min(28rem, 45vw); }
+  .journey-sheet {
+    inset: 1rem 1rem 1rem auto;
+    width: min(28rem, 40vw);
+    height: auto;
+    max-height: none;
+    border-radius: 1.25rem;
+    padding-top: 1rem;
+  }
+  .journey-grip { display: none; }
+  [data-sheet-snap="0"] .journey-sheet-content,
+  [data-sheet-snap="2"] .journey-map-tools,
+  [data-sheet-snap="2"] .journey-map-surface .maplibregl-ctrl-top-right { visibility: visible; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .journey-sheet { transition: none; }
+}
+.journey-map-buttons {
+  top: calc(var(--journey-header-size) + .65rem);
+  left: .75rem;
+}
+
+.journey-map-status {
+  left: .75rem;
+  bottom: calc(var(--journey-sheet-inset) + 2.5rem);
+}
+
+.journey-map-message {
+  inset: var(--journey-header-size) var(--journey-panel-inset) var(--journey-sheet-inset) 0;
+}
+.journey-map-surface .mireli-map-marker--origin.mireli-map-marker--pickup,
+.journey-map-surface .mireli-map-marker--stage.mireli-map-marker--selected.mireli-map-marker--pickup::before {
+  background: #087469;
+  box-shadow: 0 0 0 2px #087469, 0 2px 5px #10263555;
+}
+
+.journey-map-surface .mireli-map-marker--origin.mireli-map-marker--dropoff,
+.journey-map-surface .mireli-map-marker--stage.mireli-map-marker--selected.mireli-map-marker--dropoff::before {
+  border-radius: 4px;
+  background: #162f4e;
+  box-shadow: 0 0 0 2px #162f4e, 0 2px 5px #10263555;
+}
+.journey-sheet:has(.journey-sheet-action) {
+  min-height: min(13.5rem, calc(100% - var(--journey-header-size) - .5rem));
+}
+
+.journey-floating-header > div > header {
+  padding-top: 0 !important;
+}
+.journey-map-surface [data-endpoint-label]::after {
+  position: absolute;
+  top: calc(100% + .25rem);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: .22rem .42rem;
+  border: 1px solid white;
+  border-radius: .375rem;
+  background: #162f4e;
+  color: white;
+  font-size: .625rem;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  content: attr(data-endpoint-label);
+}
+
+.journey-map-surface .mireli-map-marker--origin[data-endpoint-label] {
+  z-index: 3;
+}
+
+.journey-map-surface .mireli-map-marker--origin[data-endpoint-label]::after {
+  top: calc(100% + .35rem);
+}
+
+.journey-map-surface .mireli-map-marker--pickup[data-endpoint-label]::after {
+  background: #087469;
 }

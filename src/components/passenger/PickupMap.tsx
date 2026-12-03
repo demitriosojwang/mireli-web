@@ -3,7 +3,8 @@
 import { PASSENGER_TERMINUS } from "@/lib/passenger-terminus";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpRight, LocateFixed, MapPin } from "lucide-react";
+import { ArrowUpRight, LocateFixed, ScanLine } from "lucide-react";
+import { useMapInsets } from "./MapWorkspace";
 import { api } from "@/lib/client";
 import { MAP_STYLE_URL } from "@/lib/map-proxy";
 
@@ -27,7 +28,16 @@ export type RideMapSelection = {
   onSelectStop?: (id: string) => void;
   cabs?: MapCab[];
   onPickCoordinate?: (location: { lat: number; lng: number }) => void;
+  onCancelPick?: () => void;
   detail: string;
+  journey?: {
+    pickup: string;
+    dropoff: string;
+    status?: string;
+    etaSeconds?: number | null;
+    driver?: { name: string; plate: string; phone: string | null } | null;
+    onExit?: () => void;
+  };
   reverse?: boolean;
   routeOrigin?: MapPoint;
 };
@@ -36,35 +46,26 @@ type PickupMapProps = {
   origin?: MapPoint;
   stops?: MapPoint[];
   cabs?: MapCab[];
-  cabCount?: number;
   selectedStopId?: string | null;
   onSelectStop?: (id: string) => void;
-  heightClassName?: string;
   caption?: string;
   onPickCoordinate?: (location: { lat: number; lng: number }) => void;
   detail?: string;
   showLocation?: boolean;
-  /** Poll the newest GPS fix of every active pooled cab and glide the markers to it. */
-  live?: boolean;
   /** Frame the selected stop and its route origin. */
   fitStops?: boolean;
   /** Frame the visible stage network while no stop is selected. */
   fitOverview?: boolean;
   stageLayout?: boolean;
+  showEndpointLabels?: boolean;
   unmappedStageName?: string;
   reverse?: boolean;
   routeOrigin?: MapPoint;
   showOriginMarker?: boolean;
   showDrivingDirections?: boolean;
+  autoRoute?: boolean;
+  plannedRouteOnly?: boolean;
 };
-
-type LiveCabFix = {
-  id: string;
-  lat: number;
-  lng: number;
-};
-
-const LIVE_POLL_MS = 5_000;
 
 /** Shared empty defaults: a fresh `[]` literal per render would retrigger the map effect. */
 const EMPTY_STOPS: MapPoint[] = [];
@@ -82,43 +83,45 @@ export default function PickupMap({
   origin = PASSENGER_TERMINUS,
   stops = EMPTY_STOPS,
   cabs = EMPTY_CABS,
-  cabCount = 0,
   selectedStopId = null,
   onSelectStop,
   onPickCoordinate,
-  heightClassName = "h-[220px]",
   caption = "Your pickup area",
   detail = "Mombasa Terminus · Miritini",
   showLocation = true,
-  live = true,
   fitStops = false,
   fitOverview = false,
   stageLayout = false,
+  showEndpointLabels = false,
   unmappedStageName,
   reverse = false,
   routeOrigin,
   showOriginMarker = true,
   showDrivingDirections = true,
+  autoRoute = false,
+  plannedRouteOnly = false,
 }: PickupMapProps) {
+  const { top, right, bottom, left, canFit } = useMapInsets();
+  const cameraManual = useRef(false);
+  const [cameraReset, setCameraReset] = useState(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<import("maplibre-gl").Map | null>(null);
   const maplibreRef = useRef<typeof import("maplibre-gl") | null>(null);
+  const cabMarkerRef = useRef<import("maplibre-gl").Marker | null>(null);
+  const originMarkerRef = useRef<import("maplibre-gl").Marker | null>(null);
+  const locationCentered = useRef<[number, number] | null>(null);
   const locationMarkerRef = useRef<import("maplibre-gl").Marker | null>(null);
   const stopSelectionRef = useRef(onSelectStop);
   const coordinateSelectionRef = useRef(onPickCoordinate);
-  const fitCabRef = useRef<MapCab | undefined>(undefined);
   const stopMarkersRef = useRef<Map<string, import("maplibre-gl").Marker>>(new Map());
-  const liveLayerRef = useRef<
-    Map<string, { marker: import("maplibre-gl").Marker; lng: number; lat: number; toLng: number; toLat: number }>
-  >(new Map());
   const [nearViewport, setNearViewport] = useState(() => typeof IntersectionObserver === "undefined");
   const mapReadyRef = useRef(false);
   const [mapReady, setMapReady] = useState(0);
   const [mapAttempt, setMapAttempt] = useState(0);
   const [mapState, setMapState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [locationState, setLocationState] = useState<"idle" | "locating" | "found" | "denied" | "unavailable">("idle");
+  const [locationAccuracy, setLocationAccuracy] = useState<number>();
   const [location, setLocation] = useState<[number, number] | null>(null);
-  const [liveCabCount, setLiveCabCount] = useState(0);
   const endpoint = stops.find((stop) => stop.id === selectedStopId);
   const routeAnchor = routeOrigin ?? origin;
   const start = reverse ? endpoint : routeAnchor;
@@ -130,31 +133,54 @@ export default function PickupMap({
   const activePreview = preview?.key === routeKey ? preview : null;
   useEffect(() => () => routeRequest.current?.abort(), [routeKey]);
 
-  async function previewRoute() {
-    if (!start || !end || pendingRoute === routeKey) return;
+  const startLat = start?.lat;
+  const startLng = start?.lng;
+  const endLat = end?.lat;
+  const endLng = end?.lng;
+  const routeCache = useRef(new Map<string, { points: [number, number][]; km: number; minutes: number }>());
+  const previewRoute = useCallback(async () => {
+    if (!routeKey || startLat === undefined || startLng === undefined || endLat === undefined || endLng === undefined) return;
+    const cached = routeCache.current.get(routeKey);
+    if (cached) {
+      setPreview({ ...cached, key: routeKey });
+      return;
+    }
     routeRequest.current?.abort();
     const controller = new AbortController();
     routeRequest.current = controller;
     setPendingRoute(routeKey);
-    const coordinate = (point: MapPoint) => ({ latitude: point.lat, longitude: point.lng });
     try {
       const result = await api<{ points: [number, number][]; distanceMeters: number; durationSeconds: number }>("/api/ride-map", {
-        body: { action: "route", origin: coordinate(start), destination: coordinate(end) },
+        body: { action: "route", origin: { latitude: startLat, longitude: startLng }, destination: { latitude: endLat, longitude: endLng } },
         signal: controller.signal,
         timeoutMs: 15_000,
       });
-      if (!controller.signal.aborted) setPreview({
-        key: routeKey,
+      if (controller.signal.aborted) return;
+      if (result.points.length < 2) throw new Error("Driving route unavailable for these stops.");
+      const entry = {
         points: result.points,
         km: Math.round(result.distanceMeters / 100) / 10,
         minutes: Math.max(1, Math.round(result.durationSeconds / 60)),
-      });
+      };
+      if (routeCache.current.size >= 24) routeCache.current.clear();
+      routeCache.current.set(routeKey, entry);
+      setPreview({ key: routeKey, ...entry });
     } catch (error) {
       if (!controller.signal.aborted) setPreview({ key: routeKey, error: error instanceof Error ? error.message : "Could not load the driving route." });
     } finally {
       if (routeRequest.current === controller) setPendingRoute("");
     }
-  }
+  }, [routeKey, startLat, startLng, endLat, endLng]);
+
+  useEffect(() => {
+    if (!autoRoute || !routeKey || mapState !== "ready") return;
+    const timer = window.setTimeout(() => void previewRoute(), 650);
+    return () => window.clearTimeout(timer);
+  }, [autoRoute, routeKey, mapState, previewRoute]);
+
+  useEffect(() => {
+    cameraManual.current = false;
+  }, [routeKey, selectedStopId, fitOverview]);
 
   useEffect(() => {
     const node = containerRef.current;
@@ -204,6 +230,9 @@ export default function PickupMap({
         });
         mapRef.current = map;
         map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+        map.on("movestart", (event) => {
+          if (event.originalEvent) cameraManual.current = true;
+        });
         map.on("click", ({ lngLat }) => coordinateSelectionRef.current?.({ lat: lngLat.lat, lng: lngLat.lng }));
         // The container can be laid out before the map measures it (iOS Safari
         // resizes mid-load); a late ResizeObserver-driven check keeps the canvas
@@ -226,10 +255,11 @@ export default function PickupMap({
           const originElement = document.createElement("div");
           originElement.className = "mireli-map-marker mireli-map-marker--origin";
           originElement.setAttribute("aria-hidden", "true");
-          markers.push(new maplibregl.Marker({ element: originElement })
+          originMarkerRef.current = new maplibregl.Marker({ element: originElement })
             .setLngLat([origin.lng, origin.lat])
             .setPopup(new maplibregl.Popup({ offset: 12 }).setText(origin.name))
-            .addTo(map));
+            .addTo(map);
+          markers.push(originMarkerRef.current);
 
           setMapState("ready");
           mapReadyRef.current = true;
@@ -253,6 +283,8 @@ export default function PickupMap({
         window.visualViewport?.removeEventListener("resize", resizeCheck);
       }
       for (const marker of markers) marker.remove();
+      cabMarkerRef.current?.remove();
+      cabMarkerRef.current = null;
       for (const stopMarker of stopMarkersRef.current.values()) stopMarker.remove();
       stopMarkersRef.current.clear();
       mapReadyRef.current = false;
@@ -263,89 +295,57 @@ export default function PickupMap({
     };
   }, [nearViewport, origin.id, origin.name, origin.lat, origin.lng, mapAttempt]);
 
+  const cab = cabs[0];
   useEffect(() => {
     const map = mapRef.current;
-    const maplibregl = maplibreRef.current;
-    if (!live || !map || !maplibregl || !mapReadyRef.current || !mapReady) return;
-    let disposed = false;
-    let animationFrame: number;
-    const cabLayer = liveLayerRef.current;
-    const syncCabs = (fixes: LiveCabFix[]) => {
-      const seen = new Set<string>();
-      for (const fix of fixes) {
-        if (!fix.id || !Number.isFinite(fix.lat) || !Number.isFinite(fix.lng)) continue;
-        seen.add(fix.id);
-        const existing = cabLayer.get(fix.id);
-        if (existing) {
-          existing.toLng = fix.lng;
-          existing.toLat = fix.lat;
-        } else {
-          const element = document.createElement("div");
-          element.className = "mireli-map-marker mireli-map-marker--cab mireli-map-marker--live";
-          element.setAttribute("aria-hidden", "true");
-          const marker = new maplibregl.Marker({ element })
-            .setLngLat([fix.lng, fix.lat])
-            .setPopup(new maplibregl.Popup({ offset: 12 }).setText("Pooled cab · on its way"))
-            .addTo(map);
-          cabLayer.set(fix.id, { marker, lng: fix.lng, lat: fix.lat, toLng: fix.lng, toLat: fix.lat });
-        }
-      }
-      for (const [id, cab] of Array.from(cabLayer)) {
-        if (!seen.has(id)) {
-          cab.marker.remove();
-          cabLayer.delete(id);
-        }
-      }
-      setLiveCabCount(cabLayer.size);
-    };
-    const poll = async () => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      try {
-        const response = await fetch("/api/live-cabs", { cache: "no-store" });
-        if (!response.ok || disposed) return;
-        const data = (await response.json()) as { cabs?: LiveCabFix[] };
-        if (!disposed) syncCabs(Array.isArray(data.cabs) ? data.cabs : []);
-      } catch {
-        // The next tick retries; a quiet map beats an error toast.
-      }
-    };
-    void poll();
-    const liveTimer = window.setInterval(() => void poll(), LIVE_POLL_MS);
-    const glide = () => {
-      if (disposed) return;
-      for (const cab of cabLayer.values()) {
-        const dLng = cab.toLng - cab.lng;
-        const dLat = cab.toLat - cab.lat;
-        if (Math.abs(dLng) < 1e-5 && Math.abs(dLat) < 1e-5) continue;
-        cab.lng += dLng * 0.05;
-        cab.lat += dLat * 0.05;
-        cab.marker.setLngLat([cab.lng, cab.lat]);
-      }
-      animationFrame = requestAnimationFrame(glide);
-    };
-    animationFrame = requestAnimationFrame(glide);
-    return () => {
-      disposed = true;
-      window.clearInterval(liveTimer);
-      cancelAnimationFrame(animationFrame);
-      for (const cab of cabLayer.values()) cab.marker.remove();
-      cabLayer.clear();
-    };
-  }, [live, mapReady]);
+    const maplibre = maplibreRef.current;
+    if (!map || !maplibre || !mapReady || !mapReadyRef.current) return;
+    if (!cab) {
+      cabMarkerRef.current?.remove();
+      cabMarkerRef.current = null;
+      return;
+    }
+    const previous = cabMarkerRef.current;
+    if (!previous || previous.getElement().dataset.airportDriver !== cab.id) {
+      previous?.remove();
+      const element = document.createElement("div");
+      element.dataset.airportDriver = cab.id;
+      element.className = "h-10 w-6 bg-[url('/markers/live-cab.svg')] bg-contain bg-center bg-no-repeat drop-shadow-md";
+      element.setAttribute("aria-hidden", "true");
+      cabMarkerRef.current = new maplibre.Marker({ element, rotationAlignment: "map" }).setLngLat([cab.lng, cab.lat])
+        .setPopup(new maplibre.Popup({ offset: 12 }).setText(cab.label ?? "Assigned driver")).addTo(map);
+      return;
+    }
+    const from = previous.getLngLat();
+    const travelled = Math.hypot(cab.lat - from.lat, cab.lng - from.lng);
+    if (travelled === 0) return;
+    if (travelled < .05) {
+      previous.setRotation(Math.atan2((cab.lng - from.lng) * Math.cos(cab.lat * Math.PI / 180), cab.lat - from.lat) * 180 / Math.PI);
+    }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || travelled >= .05) {
+      previous.setLngLat([cab.lng, cab.lat]);
+      return;
+    }
+    const started = performance.now();
+    let frame = requestAnimationFrame(function glide(now) {
+      const fraction = Math.min(1, (now - started) / 900);
+      previous.setLngLat([from.lng + (cab.lng - from.lng) * fraction, from.lat + (cab.lat - from.lat) * fraction]);
+      if (fraction < 1) frame = requestAnimationFrame(glide);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [cab, mapReady]);
 
   useEffect(() => {
-    const map = mapRef.current;
-    const maplibregl = maplibreRef.current;
-    if (!map || !maplibregl || !mapReady || !mapReadyRef.current) return;
-    const markers = cabs.map((cab) => {
-      const element = document.createElement("div");
-      element.className = "mireli-map-marker mireli-map-marker--cab mireli-map-marker--live";
-      element.setAttribute("aria-hidden", "true");
-      return new maplibregl.Marker({ element }).setLngLat([cab.lng, cab.lat])
-        .setPopup(new maplibregl.Popup({ offset: 12 }).setText(cab.label ?? "Assigned driver")).addTo(map);
-    });
-    return () => { for (const marker of markers) marker.remove(); };
-  }, [cabs, mapReady]);
+    const marker = originMarkerRef.current;
+    if (!marker || !mapReady || !maplibreRef.current) return;
+    marker.setLngLat([routeAnchor.lng, routeAnchor.lat])
+      .setPopup(new maplibreRef.current.Popup({ offset: 12 }).setText(routeAnchor.name));
+    const element = marker.getElement();
+    element.classList.toggle("mireli-map-marker--dropoff", reverse);
+    element.classList.toggle("mireli-map-marker--pickup", !reverse);
+    if (showEndpointLabels && fitStops) element.dataset.endpointLabel = reverse ? "Drop-off" : "Pickup";
+    else delete element.dataset.endpointLabel;
+  }, [mapReady, reverse, showEndpointLabels, fitStops, routeAnchor.lng, routeAnchor.lat, routeAnchor.name]);
 
   useEffect(() => { coordinateSelectionRef.current = onPickCoordinate; }, [onPickCoordinate]);
   useEffect(() => { stopSelectionRef.current = onSelectStop; }, [onSelectStop]);
@@ -392,13 +392,16 @@ export default function PickupMap({
       const element = marker.getElement();
       element.className = [
         "mireli-map-marker mireli-map-marker--stop",
-        selected ? "mireli-map-marker--selected" : "",
+        selected ? `mireli-map-marker--selected mireli-map-marker--${reverse ? "pickup" : "dropoff"}` : "",
         onSelectStop ? "mireli-map-marker--interactive" : "",
         stageLayout ? "mireli-map-marker--stage" : "",
         onSelectStop && /^[A-Z]{3}$/.test(stop.id) ? "mireli-map-marker--airport" : "",
       ].filter(Boolean).join(" ");
+      const role = showEndpointLabels && selected ? reverse ? "Pickup" : "Drop-off" : "";
+      if (role) element.dataset.endpointLabel = role;
+      else delete element.dataset.endpointLabel;
       if (onSelectStop) {
-        element.setAttribute("aria-label", stop.name);
+        element.setAttribute("aria-label", role ? `${stop.name}, ${role.toLowerCase()}` : stop.name);
         element.setAttribute("aria-pressed", String(selected));
         if (stageLayout) {
           element.dataset.stageName = stop.name;
@@ -408,31 +411,40 @@ export default function PickupMap({
       }
     }
 
-  }, [stops, selectedStopId, mapReady, onSelectStop, stageLayout]);
+  }, [stops, selectedStopId, mapReady, onSelectStop, stageLayout, reverse, showEndpointLabels]);
 
+  const routePoints = activePreview?.points;
   const focusLat = fitStops ? endpoint?.lat : undefined;
   const focusLng = fitStops ? endpoint?.lng : undefined;
   const overviewStops = fitOverview && !endpoint ? stops : EMPTY_STOPS;
-  const trackedCabId = cabs[0]?.id;
-  useEffect(() => { fitCabRef.current = cabs[0]; }, [cabs]);
+  const cabLat = cab?.lat;
+  const cabLng = cab?.lng;
   useEffect(() => {
     const map = mapRef.current;
     const maplibregl = maplibreRef.current;
-    if (!map || !maplibregl || !mapReadyRef.current) return;
+    if (!map || !maplibregl || !mapReadyRef.current || !canFit || cameraManual.current) return;
     const bounds = new maplibregl.LngLatBounds();
     if (focusLat !== undefined && focusLng !== undefined) {
       bounds.extend([focusLng, focusLat]);
-      const cab = fitCabRef.current;
-      if (cab && cab.id === trackedCabId) bounds.extend([cab.lng, cab.lat]);
+      if (cabLng !== undefined && cabLat !== undefined) bounds.extend([cabLng, cabLat]);
     } else {
       for (const stop of overviewStops) bounds.extend([stop.lng, stop.lat]);
     }
+    for (const point of routePoints ?? []) bounds.extend(point);
     if (bounds.isEmpty()) return;
     if (showDrivingDirections) bounds.extend([routeAnchor.lng, routeAnchor.lat]);
-    map.fitBounds(bounds, { padding: overviewStops.length ? 40 : 48, maxZoom: 13, duration: 400 });
-  }, [focusLat, focusLng, mapReady, overviewStops, routeAnchor.lng, routeAnchor.lat, showDrivingDirections, trackedCabId]);
+    const timer = window.setTimeout(() => {
+      if (cameraManual.current) return;
+      map.fitBounds(bounds, {
+        padding: { top: top + 36, left: left + 26, right: right + 58, bottom: bottom + (routePoints ? 63 : 28) },
+        maxZoom: routePoints ? 15 : 13,
+        duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 380,
+      });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [focusLat, focusLng, mapReady, overviewStops, routeAnchor.lng, routeAnchor.lat, showDrivingDirections, cabLat, cabLng, routePoints, top, right, bottom, left, canFit, cameraReset]);
 
-  const routePoints = activePreview?.points;
+
   useEffect(() => {
     const map = mapRef.current;
     const maplibregl = maplibreRef.current;
@@ -444,16 +456,19 @@ export default function PickupMap({
       geometry: { type: "LineString", coordinates: routePoints },
     } });
     map.addLayer({
+      id: routeLayer + "-outline", type: "line", source: routeLayer,
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#ffffff", "line-width": 9 },
+    });
+    map.addLayer({
       id: routeLayer, type: "line", source: routeLayer,
       layout: { "line-cap": "round", "line-join": "round" },
       paint: { "line-color": "#12576a", "line-width": 5 },
     });
-    const bounds = new maplibregl.LngLatBounds();
-    for (const point of routePoints) bounds.extend(point);
-    map.fitBounds(bounds, { padding: 36, maxZoom: 14, duration: 400 });
     return () => {
       if (mapRef.current !== map) return;
       if (map.getLayer(routeLayer)) map.removeLayer(routeLayer);
+      if (map.getLayer(routeLayer + "-outline")) map.removeLayer(routeLayer + "-outline");
       if (map.getSource(routeLayer)) map.removeSource(routeLayer);
     };
   }, [mapReady, routePoints]);
@@ -467,8 +482,12 @@ export default function PickupMap({
     element.setAttribute("aria-hidden", "true");
     locationMarkerRef.current?.remove();
     locationMarkerRef.current = new maplibre.Marker({ element }).setLngLat(location).addTo(map);
-    map.easeTo({ center: location, duration: 500 });
-  }, [location, mapReady]);
+    if (canFit && locationCentered.current !== location) {
+      locationCentered.current = location;
+      cameraManual.current = true;
+      map.easeTo({ center: location, offset: [(left - right) / 2, (top - bottom) / 2], duration: 500 });
+    }
+  }, [location, mapReady, top, right, bottom, left, canFit]);
 
   const requestLocation = useCallback(() => {
     if (!navigator.geolocation) {
@@ -478,6 +497,7 @@ export default function PickupMap({
     setLocationState("locating");
     navigator.geolocation.getCurrentPosition(
       position => {
+        setLocationAccuracy(position.coords.accuracy);
         setLocation([position.coords.longitude, position.coords.latitude]);
         setLocationState("found");
       },
@@ -494,38 +514,27 @@ export default function PickupMap({
     origin: `${start.lat},${start.lng}`,
     destination: `${end.lat},${end.lng}`,
   }) : null;
-  const stopLabel = live && stops.length > 0 ? `${stops.length} approved stop${stops.length > 1 ? "s" : ""} · ${detail}` : detail;
   const locationFeedback =
     locationState === "denied" ? "Allow location in your browser settings, then retry." :
     locationState === "unavailable" ? "Could not get your location. You can still choose a stop." :
-    locationState === "found" ? (mapState === "ready" ? "Your location is on the map." : "Location found.") : "";
+    locationState === "found" ? (locationAccuracy && locationAccuracy > 100 ? `Approximate location · ±${Math.round(locationAccuracy)} m` : "Your location is on the map.") : "";
   const locationAction = locationState === "locating" ? "Finding location…" : locationState === "idle" ? "Use my location" : "Retry location";
-  const routeStatus = activePreview?.error ?? (routePoints ? `${activePreview?.km} km · About ${activePreview?.minutes} min` : "");
+  const routeStatus = activePreview?.error ?? (routePoints
+    ? plannedRouteOnly ? `Planned route · ${activePreview?.km} km` : `${activePreview?.km} km · About ${activePreview?.minutes} min`
+    : "");
   const mapsHref = directions ? `https://www.google.com/maps/dir/?${directions}` : undefined;
 
   return (
-    <section id="passenger-ride-map" className={stageLayout ? "bg-card" : "scroll-mt-24 overflow-hidden rounded-2xl border bg-card"} aria-label={caption}>
-      <div className="relative bg-muted">
+    <section id="passenger-ride-map" className="size-full" aria-label={caption}>
+      <div className="relative size-full bg-muted">
         <div
           ref={containerRef}
-          className={`relative w-full overflow-hidden ${heightClassName}${showOriginMarker ? "" : " [&_.mireli-map-marker--origin]:hidden"}${onPickCoordinate ? " [&_.maplibregl-canvas]:cursor-crosshair" : ""}`}
+          className={`relative size-full overflow-hidden${showOriginMarker ? "" : " [&_.mireli-map-marker--origin]:hidden"}${onPickCoordinate ? " [&_.maplibregl-canvas]:cursor-crosshair" : ""}`}
           role={onSelectStop ? "region" : "img"}
-          aria-label={`${caption}. ${stopLabel}.`}
+          aria-label={`${caption}. ${detail}.`}
         />
-        {stageLayout && showLocation && locationState !== "found" && (
-          <button
-            type="button"
-            title={locationAction}
-            aria-label={locationAction}
-            onClick={requestLocation}
-            disabled={locationState === "locating"}
-            className="absolute left-2.5 top-2.5 grid size-11 place-items-center rounded-lg border bg-card text-primary shadow-sm focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60"
-          >
-            <LocateFixed className="size-5" aria-hidden />
-          </button>
-        )}
         {mapState !== "ready" && (
-          <div className="pointer-events-none absolute inset-0 grid place-items-center px-4 text-center">
+          <div className="journey-map-message pointer-events-none absolute grid place-items-center px-4 text-center">
             <div className="rounded-xl bg-card/95 px-4 py-3 shadow-sm">
               <p className="text-xs font-medium text-foreground" role="status">
                 {mapState === "error" ? "Map unavailable" : "Loading map…"}
@@ -539,84 +548,23 @@ export default function PickupMap({
           </div>
         )}
       </div>
-      {stageLayout ? (
-        <div className="space-y-2 border-t px-3 py-3 sm:px-4">
-          {onPickCoordinate ? (
-            <p className="text-sm text-muted-foreground">{detail}</p>
-          ) : endpoint || unmappedStageName ? (
-            <>
-              <p className="flex items-start gap-2 text-sm font-semibold">
-                <MapPin className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
-                <span className="min-w-0 wrap-break-word">{endpoint?.name ?? unmappedStageName}</span>
-              </p>
-              {mapsHref ? (
-                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                  {routePoints?.length ? (
-                    <p role="status" className="text-sm font-medium tabular-nums text-muted-foreground">{routeStatus}</p>
-                  ) : (
-                    <button type="button" onClick={previewRoute} disabled={mapState !== "ready" || pendingRoute === routeKey}
-                      className="min-h-11 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-55">
-                      {pendingRoute === routeKey ? "Finding route…" : "Preview driving route"}
-                    </button>
-                  )}
-                  <a href={mapsHref} target="_blank" rel="noreferrer" aria-label="Open in Maps (Google Maps)"
-                    className="inline-flex min-h-11 items-center gap-1 px-1 text-xs font-semibold text-primary underline underline-offset-4">
-                    Open in Maps <ArrowUpRight className="size-3.5" aria-hidden />
-                  </a>
-                </div>
-              ) : (
-                <p className="text-xs text-muted-foreground">Map pin pending verification.</p>
-              )}
-              {activePreview?.error && <p role="status" className="text-xs text-muted-foreground">{activePreview.error}</p>}
-            </>
-          ) : (
-            <p className="text-sm text-muted-foreground">Choose a stage to preview a driving route.</p>
-          )}
-          {locationFeedback && <p role="status" className="text-xs text-muted-foreground">{locationFeedback}</p>}
-        </div>
-      ) : <>
-      <div className="flex items-center justify-between gap-3 px-3.5 py-3">
-        <div className="min-w-0">
-          <p className="text-sm font-semibold">{caption}</p>
-          <p className="text-xs text-muted-foreground">{stopLabel}</p>
-          <p role="status" className="text-xs text-muted-foreground">{locationFeedback}</p>
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {mapsHref && (
-            <a href={mapsHref} target="_blank" rel="noreferrer"
-              className="inline-flex min-h-11 items-center rounded-full px-2.5 text-xs font-semibold text-primary underline underline-offset-4">
-              Directions
-            </a>
-          )}
-          {showLocation && locationState !== "found" && (
-            <button
-              type="button"
-              onClick={requestLocation}
-              disabled={locationState === "locating"}
-              className="min-h-11 rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground transition-colors hover:text-foreground"
-            >
-              {locationAction}
-            </button>
-          )}
-          {live && <span className="rounded-full bg-secondary px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-secondary-foreground">
-            {liveCabCount > 0
-              ? `${liveCabCount} live`
-              : cabCount > 0
-                ? `${cabCount} cab${cabCount > 1 ? "s" : ""} ready`
-                : "Mombasa"}
-          </span>}
-        </div>
+      <div className="journey-map-tools journey-map-buttons absolute flex gap-2">
+        {showLocation && <button type="button" title={locationAction} aria-label={locationAction} onClick={requestLocation} disabled={locationState === "locating"} className="grid size-11 place-items-center rounded-xl border bg-card text-primary shadow-md">
+          <LocateFixed className="size-5" aria-hidden />
+        </button>}
+        {(endpoint || overviewStops.length > 0) && <button type="button" title="Frame journey" aria-label="Frame journey" onClick={() => { cameraManual.current = false; setCameraReset((value) => value + 1); }} className="grid size-11 place-items-center rounded-xl border bg-card text-primary shadow-md">
+          <ScanLine className="size-5" aria-hidden />
+        </button>}
       </div>
-      {mapsHref && (
-        <div className="flex flex-wrap items-center gap-x-3 border-t px-3.5 py-1">
-          <button type="button" onClick={previewRoute} disabled={mapState !== "ready" || pendingRoute === routeKey}
-            className="min-h-11 text-sm font-semibold text-primary underline underline-offset-4 disabled:opacity-50">
-            {pendingRoute === routeKey ? "Finding driving route…" : "Preview driving route"}
-          </button>
-          <p role="status" className="text-xs text-muted-foreground">{routeStatus}</p>
+      {(routeKey || onPickCoordinate || unmappedStageName || locationFeedback) && (
+        <div className="journey-map-tools journey-map-status absolute max-w-[68%] rounded-xl border bg-card px-3 py-2 text-xs shadow-md" role="status">
+          {onPickCoordinate ? detail : unmappedStageName ? `${unmappedStageName} · Map pin pending verification` : routeStatus || (routeKey ? pendingRoute === routeKey || autoRoute ? "Finding a driving route…" : "Driving route" : locationFeedback)}
+          {routeKey && !autoRoute && !activePreview && !pendingRoute && <button type="button" onClick={previewRoute} className="ml-2 min-h-8 font-semibold text-primary underline">Preview</button>}
+          {activePreview?.error && <button type="button" onClick={previewRoute} disabled={pendingRoute === routeKey} className="ml-2 min-h-8 font-semibold text-primary underline">Retry</button>}
+          {activePreview?.error && mapsHref && <a href={mapsHref} target="_blank" rel="noreferrer" className="ml-2 inline-flex min-h-8 items-center gap-1 font-semibold text-primary underline">Open in Maps <ArrowUpRight className="size-3" aria-hidden /></a>}
+          {routeKey && locationFeedback && <p className="text-muted-foreground">{locationFeedback}</p>}
         </div>
       )}
-      </>}
     </section>
   );
 }

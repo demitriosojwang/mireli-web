@@ -1,7 +1,7 @@
 import { calculateServiceRoute, navigationRoutingConfigured } from "@/lib/driver/navigation";
 
 type Point = { lat: number; lng: number };
-type TripRoute = { durationSeconds: number; coordinates: number[][] };
+type TripRoute = { durationSeconds: number; distanceMeters: number; coordinates: number[][] };
 const entries = new Map<string, { expiresAt: number; route: Promise<TripRoute | null> }>();
 const CACHE_MS = 45_000;
 const MAX_ENTRIES = 120;
@@ -46,7 +46,7 @@ export function passengerTrackingRoute(tripId: string, origin: Point, target: Po
     .then(result => {
       if (result.durationSeconds <= 0 || !Number.isFinite(result.durationSeconds)) return null;
       const coordinates = "points" in result ? result.points : decodePolyline6(result.geometry);
-      return { durationSeconds: result.durationSeconds, coordinates };
+      return { durationSeconds: result.durationSeconds, distanceMeters: result.distanceMeters, coordinates };
     })
     .catch(() => null);
   entries.set(key, { expiresAt: now + CACHE_MS, route });

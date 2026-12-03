@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState } from "react";
 import { Check, ChevronDown, Search } from "lucide-react";
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -17,14 +17,12 @@ function routeLabel(name: string) {
   return name.replace(/^Mombasa Terminus\s*[·↔–—-]\s*/, "");
 }
 
-export function SgrMapCatalogue({ stages, routeId, selectedStageId, onRouteChange, onStageSelect, onClose, children }: {
+export function SgrMapCatalogue({ stages, routeId, selectedStageId, onRouteChange, onStageSelect }: {
   stages: Stage[];
   routeId: string;
   selectedStageId?: string;
   onRouteChange: (id: string) => void;
   onStageSelect: (id: string) => void;
-  onClose?: () => void;
-  children: ReactNode;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -34,18 +32,16 @@ export function SgrMapCatalogue({ stages, routeId, selectedStageId, onRouteChang
   const matches = stages.filter(({ name, route }) => `${name} ${route.name}`.toLocaleLowerCase("en-KE").includes(query));
 
   return (
-    <section aria-label="SGR stages and routes" className="overflow-hidden rounded-2xl border bg-card">
-      <header className="space-y-1 border-b px-3 pb-3 pt-1.5 sm:px-4">
-        <div className="flex min-h-11 items-center justify-between gap-2">
-          <h2 className="text-base font-semibold tracking-tight">SGR map</h2>
-          {onClose && <button type="button" aria-label="Done, close map" data-sgr-map-close onClick={onClose} className="min-h-11 px-2 text-sm font-semibold text-primary lg:hidden">
-            Done
-          </button>}
-        </div>
+    <section aria-label="SGR stages and routes">
         {routes.length > 0 && (
           <Popover open={searchOpen} onOpenChange={(open) => { setSearchOpen(open); setSearch(""); }}>
             <PopoverAnchor asChild>
-              <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.12fr)] gap-2">
+              <div className="grid grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] gap-2">
+                <PopoverTrigger asChild>
+                  <button type="button" className="flex min-h-11 min-w-0 items-center justify-start gap-2 rounded-lg bg-muted px-3 text-sm font-semibold text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary">
+                    <Search className="size-4 shrink-0" aria-hidden /> Find a stage
+                  </button>
+                </PopoverTrigger>
                 <label className="relative min-w-0">
                   <span className="sr-only">Map route</span>
                   <select
@@ -58,11 +54,6 @@ export function SgrMapCatalogue({ stages, routeId, selectedStageId, onRouteChang
                   </select>
                   <ChevronDown className="pointer-events-none absolute right-2 top-3.5 size-4 text-muted-foreground" aria-hidden />
                 </label>
-                <PopoverTrigger asChild>
-                  <button type="button" className="flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-lg bg-muted px-2 text-sm font-semibold text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary">
-                    <Search className="size-4 shrink-0" aria-hidden /> Find a stage
-                  </button>
-                </PopoverTrigger>
               </div>
             </PopoverAnchor>
             <PopoverContent
@@ -107,8 +98,6 @@ export function SgrMapCatalogue({ stages, routeId, selectedStageId, onRouteChang
             </PopoverContent>
           </Popover>
         )}
-      </header>
-      {children}
     </section>
   );
 }

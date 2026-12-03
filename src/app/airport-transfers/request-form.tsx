@@ -52,6 +52,7 @@ type AirportRequest = {
 export type TrackedTransfer = {
   id: string;
   status: string;
+  driver: AirportRequest["driver"];
   navigation: {
     pickup: { name: string; lat: number | null; lng: number | null };
     dropoff: { name: string; lat: number | null; lng: number | null };
@@ -75,7 +76,7 @@ const pickupFormat = new Intl.DateTimeFormat("en-KE", {
 
 export default function AirportRequestForm({
   airport, onAirportChange, direction, onDirectionChange, onPlaceChange, place, airportPin,
-  onRestorePins, pinPicking, pinError, onAdjustPickup, onCancelPin, onTrack,
+  onRestorePins, pinPicking, pinError, onAdjustPickup, onCancelPin, onTrack, onCloseTracking,
 }: {
   airport: TransferAirport | null;
   onAirportChange: (airport: TransferAirport | null) => void;
@@ -90,6 +91,7 @@ export default function AirportRequestForm({
   onAdjustPickup: (address: string) => void;
   onCancelPin: () => void;
   onTrack: (transfer: TrackedTransfer | null) => void;
+  onCloseTracking: (close: () => void) => void;
 }) {
   const { me, loading } = useMe();
   const passengerId = me?.passenger && !me.passenger.isGuest ? me.passenger.id : undefined;
@@ -102,10 +104,15 @@ export default function AirportRequestForm({
   const [requests, setRequests] = useState<AirportRequest[]>([]);
   const [saving, setSaving] = useState(false);
   const [trackedId, setTrackedId] = useState<string | null>(null);
-  const tracked = requests.find((request) => request.id === trackedId && (request.status === "confirmed" || request.status === "in_progress"));
+  const tracked = requests.find((request) => request.id === trackedId);
+  const closeTracking = useCallback(() => setTrackedId(null), []);
   useEffect(() => {
-    onTrack(tracked?.navigation ? { id: tracked.id, status: tracked.status, navigation: tracked.navigation, position: tracked.position ?? null } : null);
-  }, [tracked, onTrack]);
+    onTrack(tracked?.navigation ? {
+      id: tracked.id, status: tracked.status, driver: tracked.driver, navigation: tracked.navigation,
+      position: !statusError && (tracked.status === "confirmed" || tracked.status === "in_progress") ? tracked.position ?? null : null,
+    } : null);
+  }, [tracked, onTrack, statusError]);
+  useEffect(() => { onCloseTracking(closeTracking); }, [onCloseTracking, closeTracking]);
   const [hasAirportDrivers, setHasAirportDrivers] = useState<boolean | null>(null);
   const requestKey = useRef<string | null>(null);
   const requestRevision = useRef(0);
@@ -245,8 +252,25 @@ export default function AirportRequestForm({
   }
   const input = "mt-1 block h-11 min-w-0 w-full rounded-lg border border-input bg-background px-3 text-base";
 
+  const trackingDetails = tracked?.navigation ? (
+      <div className="grid gap-3 border-t py-3 text-sm">
+        {statusError && <p role="status" className="text-muted-foreground">{statusError}</p>}
+        {(tracked.status === "confirmed" || tracked.status === "in_progress") && (
+          <dl className="grid gap-2">
+            <div><dt className="text-xs text-muted-foreground">Scheduled pickup</dt><dd>{pickupFormat.format(new Date(tracked.pickupAt))} EAT</dd></div>
+            {tracked.navigation.pickupNote && <div><dt className="text-xs text-muted-foreground">Pickup instructions</dt><dd>{tracked.navigation.pickupNote}</dd></div>}
+          </dl>
+        )}
+        {tracked.status === "confirmed" && (
+          <Button variant="outline" className="min-h-11 justify-self-start" disabled={saving} onClick={() => void cancelRequest(tracked)}>Cancel transfer</Button>
+        )}
+      </div>
+  ) : null;
+
   return (
-    <div className="grid min-w-0 gap-4">
+    <>
+    {trackingDetails}
+    <div className={trackingDetails ? "hidden" : "grid min-w-0 gap-4"}>
     {passengerId && (statusError || requests.length > 0) && (
       <section className="grid gap-3 rounded-3xl border bg-card p-5">
         <h2 className="text-xl font-semibold">Your airport transfers</h2>
@@ -265,7 +289,6 @@ export default function AirportRequestForm({
                   <Button type="button" variant="outline" onClick={() => {
                     setTrackedId(trackedId === request.id ? null : request.id);
                     onCancelPin();
-                    document.getElementById("passenger-ride-map")?.scrollIntoView({ block: "nearest" });
                   }}>{trackedId === request.id ? "Hide tracking" : "Track driver on map"}</Button>
                   <span role="status" className="text-xs text-muted-foreground">
                     {request.position?.etaSeconds != null
@@ -418,5 +441,6 @@ export default function AirportRequestForm({
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </form>
     </div>
+    </>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import AirportRequestForm, { AIRPORT_TRANSFER_OPTIONS, type TransferAirport, type TrackedTransfer } from "@/app/airport-transfers/request-form";
 import type { MapPoint, RideMapSelection } from "@/components/passenger/PickupMap";
 import type { PassengerPlace } from "@/components/passenger/PassengerPlaceLookup";
@@ -13,6 +13,9 @@ export function AirportsFlow({ onMapChange }: { onMapChange: (map: RideMapSelect
   const [airportOverride, setAirportOverride] = useState<{ airport: TransferAirport; pin: TransferPin } | null>(null);
   const [pinAddress, setPinAddress] = useState<string | null>(null);
   const [pinError, setPinError] = useState("");
+  const closeTrackingRef = useRef<(() => void) | null>(null);
+  const registerCloseTracking = useCallback((close: () => void) => { closeTrackingRef.current = close; }, []);
+  const closeTracking = useCallback(() => closeTrackingRef.current?.(), []);
   const [tracking, setTracking] = useState<TrackedTransfer | null>(null);
   const selectedAirport = AIRPORT_TRANSFER_OPTIONS.find((option) => option.id === airport);
   const override = airportOverride?.airport === airport ? airportOverride.pin : null;
@@ -25,6 +28,10 @@ export function AirportsFlow({ onMapChange }: { onMapChange: (map: RideMapSelect
   }, []);
   const changeDirection = useCallback((nextDirection: "from" | "to") => {
     setDirection(nextDirection);
+    setPinAddress(null);
+    setPinError("");
+  }, []);
+  const cancelPin = useCallback(() => {
     setPinAddress(null);
     setPinError("");
   }, []);
@@ -55,36 +62,43 @@ export function AirportsFlow({ onMapChange }: { onMapChange: (map: RideMapSelect
   useEffect(() => {
     if (tracking) {
       const { pickup, dropoff } = tracking.navigation;
-      const points: MapPoint[] = [];
-      if (isTransferPin(pickup)) points.push({ id: "transfer-pickup", ...pickup });
-      if (isTransferPin(dropoff)) points.push({ id: "transfer-dropoff", ...dropoff });
-      const id = tracking.status === "in_progress" ? "transfer-dropoff" : "transfer-pickup";
+      const pickupPoint = isTransferPin(pickup) ? { id: "transfer-pickup", name: pickup.name, lat: pickup.lat, lng: pickup.lng } : undefined;
+      const dropoffPoint = isTransferPin(dropoff) ? { id: "transfer-dropoff", name: dropoff.name, lat: dropoff.lat, lng: dropoff.lng } : undefined;
       const position = tracking.position;
+      const status = tracking.status === "completed" ? "Transfer completed" : tracking.status === "cancelled" ? "Transfer cancelled"
+        : tracking.status === "in_progress" ? "On the road" : tracking.navigation.arrivedAt ? "Driver at pickup"
+        : position ? "Your driver is approaching" : "Waiting for a current driver location";
       onMapChange({
-        stops: points,
-        selectedStopId: points.find(point => point.id === id)?.id ?? null,
+        stops: dropoffPoint ? [dropoffPoint] : pickupPoint ? [pickupPoint] : [],
+        routeOrigin: pickupPoint && dropoffPoint ? pickupPoint : undefined,
+        selectedStopId: dropoffPoint?.id ?? pickupPoint?.id ?? null,
         detail: `${pickup.name} → ${dropoff.name}`,
         cabs: position ? [{ id: tracking.id, lat: position.lat, lng: position.lng, label: "Your driver" }] : [],
+        journey: { pickup: pickup.name, dropoff: dropoff.name, status, etaSeconds: tracking.navigation.arrivedAt && tracking.status !== "in_progress" ? null : position?.etaSeconds, driver: tracking.status === "completed" || tracking.status === "cancelled" ? null : tracking.driver, onExit: closeTracking },
       });
       return;
     }
 
     const anchor = selectedAirport ? { ...selectedAirport.point, ...override } : undefined;
     const hasRoute = !!anchor && !!place;
-    const stops: MapPoint[] = AIRPORT_TRANSFER_OPTIONS.map((option) => option.id === airport && anchor ? anchor : option.point);
-    if (hasRoute) stops.push(place);
+    const stops: MapPoint[] = hasRoute ? [place] : AIRPORT_TRANSFER_OPTIONS.map((option) => option.id === airport && anchor ? anchor : option.point);
     onMapChange({
       stops,
       selectedStopId: hasRoute ? place.id : anchor?.id ?? null,
-      onSelectStop: pinAddress === null ? selectMapAirport : undefined,
+      onSelectStop: !hasRoute && pinAddress === null ? selectMapAirport : undefined,
       onPickCoordinate: pinAddress !== null ? pickCoordinate : undefined,
+      onCancelPick: pinAddress !== null ? cancelPin : undefined,
       routeOrigin: hasRoute ? anchor : undefined,
       reverse: direction === "to",
-      detail: pinAddress !== null ? "Tap the map to place your pickup pin." : hasRoute
+      journey: hasRoute ? {
+        pickup: direction === "from" ? anchor.name : place.name,
+        dropoff: direction === "from" ? place.name : anchor.name,
+      } : undefined,
+      detail: pinAddress !== null ? pinError || "Tap the map to place your pickup pin." : hasRoute
         ? direction === "to" ? `${place.name} → ${anchor.name}` : `${anchor.name} → ${place.name}`
         : anchor?.name ?? "Tap an airport pin or search by name.",
     });
-  }, [airport, selectedAirport, override, place, direction, pinAddress, pickCoordinate, onMapChange, selectMapAirport, tracking]);
+  }, [airport, selectedAirport, override, place, direction, pinAddress, pinError, pickCoordinate, cancelPin, onMapChange, selectMapAirport, tracking, closeTracking]);
 
   return (
     <AirportRequestForm
@@ -102,10 +116,10 @@ export function AirportsFlow({ onMapChange }: { onMapChange: (map: RideMapSelect
         setTracking(null);
         setPinError("");
         setPinAddress(address);
-        document.getElementById("passenger-ride-map")?.scrollIntoView({ block: "nearest" });
       }}
-      onCancelPin={() => { setPinAddress(null); setPinError(""); }}
+      onCancelPin={cancelPin}
       onTrack={setTracking}
+      onCloseTracking={registerCloseTracking}
     />
   );
 }

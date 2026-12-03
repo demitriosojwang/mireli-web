@@ -28,7 +28,7 @@ const booking = (override = {}) => ({
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.session.mockResolvedValue({ id: "passenger-1" });
-  mocks.eta.mockResolvedValue({ durationSeconds: 190, coordinates: [[39.66, -4.05], [39.67, -4.04]] });
+  mocks.eta.mockResolvedValue({ durationSeconds: 190, distanceMeters: 2900, coordinates: [[39.66, -4.05], [39.67, -4.04]] });
 });
 
 describe("booking live tracking", () => {
@@ -73,6 +73,22 @@ describe("booking live tracking", () => {
     expect(mocks.stage.mock.calls[0][0].where).toEqual({ id: "stage-1", routeId: "route-1" });
   });
 
+  it("routes to the owned booking's saved private pickup when present", async () => {
+    mocks.booking.mockResolvedValue(booking({ direction: "TO_TERMINUS", homePickup: true, homeLat: -4.02, homeLng: 39.68 }));
+    const response = await (await request(true)).json();
+    expect(response.pickup).toEqual({ name: "Your pickup address", lat: -4.02, lng: 39.68 });
+    expect(response.canEstimatePickup).toBe(true);
+    expect(mocks.stage).not.toHaveBeenCalled();
+  });
+
+  it("shows the assigned driver's approach after acceptance", async () => {
+    const approaching = trip();
+    mocks.booking.mockResolvedValue(booking({
+      trip: { ...approaching, driverProgress: [{ driverId: approaching.driverId, phase: "accepted" }] },
+    }));
+    expect(await (await request()).json()).toMatchObject({ phase: "approaching", canEstimatePickup: true });
+  });
+
   it("keeps a home address without a verified pin out of the ETA request", async () => {
     mocks.booking.mockResolvedValue(booking({ direction: "TO_TERMINUS", homePickup: true }));
     expect(await (await request(true)).json()).toMatchObject({ pickup: null, canEstimatePickup: false });
@@ -94,9 +110,10 @@ describe("booking live tracking", () => {
     mocks.booking.mockResolvedValueOnce(booking({ trip: lockedTrip }));
     expect(await (await request()).json()).toMatchObject({ phase: "scheduled" });
     mocks.booking.mockResolvedValueOnce(booking({
-      trip: { ...lockedTrip, driverProgress: [{ driverId: "driver-1" }] },
+      trip: { ...lockedTrip, driverProgress: [{ driverId: "driver-1", phase: "at_pickup" }] },
     }));
-    expect(await (await request()).json()).toMatchObject({ phase: "boarding" });
+    expect(await (await request(true)).json()).toMatchObject({ phase: "boarding", canEstimatePickup: false, etaSeconds: null });
+    expect(mocks.eta).not.toHaveBeenCalled();
   });
 
   it("switches to the booked drop-off and stops pickup estimates when boarded", async () => {
@@ -105,7 +122,7 @@ describe("booking live tracking", () => {
     mocks.stage.mockResolvedValue(destination);
     expect(await (await request(true)).json()).toMatchObject({
       phase: "on_the_road", cab: { lat: -4.05 }, target: destination,
-      etaSeconds: null, route: [[39.66, -4.05], [39.67, -4.04]],
+      etaSeconds: null, arrivalEtaSeconds: 190, routeDistanceMeters: 2900, route: [[39.66, -4.05], [39.67, -4.04]],
     });
     expect(mocks.eta).toHaveBeenCalledWith("trip-1", expect.objectContaining({ lat: -4.05 }), destination);
   });

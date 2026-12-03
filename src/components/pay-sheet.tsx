@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -404,9 +406,12 @@ function PaySheetContent({ open, onClose, booking, onPaid }: PaySheetProps) {
                   )}
                 </div>
               </div>
-              <Button className="mt-4 w-full" onClick={onClose}>
-                Done
-              </Button>
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <Button variant="outline" className="min-h-11" onClick={onClose}>Done</Button>
+                <Button className="min-h-11" asChild>
+                  <Link href={`/bookings/${booking.id}/track`}>Track ride</Link>
+                </Button>
+              </div>
             </div>
           </>
         )}

@@ -74,7 +74,7 @@ function VehicleRow({ choice, selected, onSelect, estimate }: {
   );
 }
 
-export function SgrVehiclePicker({ choices, selectedId, onSelect, onEdit, onRefresh, onTomorrow, otherRoutes, onOtherRoute, status, estimate }: {
+export function SgrVehiclePicker({ choices, selectedId, onSelect, onEdit, onRefresh, onTomorrow, otherRoutes, onOtherRoute, status, estimate, headingVisible = true }: {
   choices: SgrVehicleChoice[];
   selectedId: string | null;
   onSelect: (choice: SgrVehicleChoice) => void;
@@ -85,6 +85,7 @@ export function SgrVehiclePicker({ choices, selectedId, onSelect, onEdit, onRefr
   onOtherRoute: (routeName: string) => void;
   status: "departure" | "loading" | "error" | "ready";
   estimate: boolean;
+  headingVisible?: boolean;
 }) {
   const [sort, setSort] = useState<(typeof sorts)[number]["id"]>("recommended");
   const available = choices.filter((choice) => choice.fare !== null);
@@ -98,7 +99,7 @@ export function SgrVehiclePicker({ choices, selectedId, onSelect, onEdit, onRefr
 
   return (
     <section className="space-y-2" aria-labelledby="sgr-vehicle-options">
-      <h2 id="sgr-vehicle-options" className="text-lg font-semibold tracking-tight">Choose your vehicle</h2>
+      <h2 id="sgr-vehicle-options" className={headingVisible ? "text-lg font-semibold tracking-tight" : "sr-only"}>{headingVisible ? "Choose your vehicle" : "Available vehicle options"}</h2>
       {status === "loading" ? (
         <div role="status" aria-label="Checking vehicle availability" className="divide-y">
           {[0, 1, 2].map((row) => (

@@ -2,22 +2,24 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import { SiteFooter, SiteHeader, SiteNav } from "@/components/site-chrome";
+import { SiteHeader } from "@/components/site-chrome";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import { api, useMe } from "@/lib/client";
 import { fmtDateTime } from "@/lib/format";
-import { ArrowLeft, MapPin, Radio } from "lucide-react";
+import { ArrowLeft, MapPin, Phone, Radio, ScanLine } from "lucide-react";
 import Link from "next/link";
+import { MapWorkspace, useMapInsets } from "@/components/passenger/MapWorkspace";
 import { PASSENGER_TERMINUS } from "@/lib/passenger-terminus";
 
 type TrackData = {
   bookingCode: string;
   bookingStatus: string;
   departureAt: string | null;
-  phase: "no_trip" | "scheduled" | "boarding" | "on_the_road" | "unavailable";
+  phase: "no_trip" | "scheduled" | "approaching" | "boarding" | "on_the_road" | "unavailable";
   etaSeconds: number | null;
+  arrivalEtaSeconds: number | null;
+  routeDistanceMeters: number | null;
+  driver: { name: string; plate: string; cabType: string; phone?: string | null } | null;
   canEstimatePickup: boolean;
   pickup: { name: string; lat: number; lng: number } | null;
   target: { name: string; lat: number; lng: number } | null;
@@ -30,12 +32,14 @@ type TrackData = {
   } | null;
 };
 
+type RouteEstimate = { key: string; coordinates: TrackData["route"]; pickupEta: number | null; arrivalEta: number | null; distance: number | null };
+
 const POLL_MS = 5_000;
 const ROUTE_SOURCE = "passenger-trip-route";
 
 function routeKey(track: TrackData) {
   const target = track.target;
-  return track.cab && target ? `${target.lng}:${target.lat}:${track.canEstimatePickup}` : null;
+  return track.cab && target && (track.canEstimatePickup || track.phase === "on_the_road") ? `${target.lng}:${target.lat}:${track.canEstimatePickup}` : null;
 }
 
 /**
@@ -54,7 +58,7 @@ function TrackingPage({ id, sessionId, meLoading }: { id: string; sessionId?: st
   const [track, setTrack] = useState<TrackData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const [route, setRoute] = useState<{ key: string; coordinates: TrackData["route"]; eta: number | null } | null>(null);
+  const [route, setRoute] = useState<RouteEstimate | null>(null);
 
   useEffect(() => {
     if (!sessionId || !id) return;
@@ -102,7 +106,7 @@ function TrackingPage({ id, sessionId, meLoading }: { id: string; sessionId?: st
           void api<TrackData>(endpoint + "?eta=1", { signal: controller.signal, timeoutMs: 14_000 })
             .then(estimate => {
               if (!controller.signal.aborted && requestNumber === routeRequest) {
-                setRoute(routeKey(estimate) === key ? { key, coordinates: estimate.route, eta: estimate.etaSeconds } : null);
+                setRoute(routeKey(estimate) === key ? { key, coordinates: estimate.route, pickupEta: estimate.etaSeconds, arrivalEta: estimate.arrivalEtaSeconds, distance: estimate.routeDistanceMeters } : null);
               }
             })
             .catch(() => { if (!controller.signal.aborted && requestNumber === routeRequest) setRoute(null); });
@@ -128,54 +132,71 @@ function TrackingPage({ id, sessionId, meLoading }: { id: string; sessionId?: st
     };
   }, [sessionId, id]);
 
+  const activeTrack = track && track.phase !== "unavailable" ? track : null;
+  const estimate = track && !error && route?.key === routeKey(track) ? route : null;
+  const status = meLoading ? "Loading your ride…" : !sessionId ? "Sign in to track your ride." :
+    error && !track ? error : !track ? "Loading your ride…" :
+    track.bookingStatus === "completed" ? "Trip completed" :
+    track.phase === "unavailable" ? "Live tracking is unavailable for this booking." :
+    track.phase === "on_the_road" ? "Your cab is on the road" :
+    track.phase === "boarding" ? "Driver at pickup · Boarding" :
+    track.phase === "approaching" ? "Your driver is approaching" :
+    track.phase === "scheduled" ? "Waiting for departure" : "Cab assignment pending";
+  const freshCab = error ? null : activeTrack?.cab;
+  const eta = estimate?.pickupEta ?? estimate?.arrivalEta;
   return (
-    <div className="flex min-h-dvh flex-col bg-background">
-      <SiteHeader />
-      <SiteNav />
-      <main className="mx-auto w-full max-w-md flex-1 px-4 pb-6 sm:max-w-2xl">
-        <div className="flex items-center gap-2 py-3">
-          <Button variant="ghost" size="icon" className="h-8 w-8" asChild>
-            <Link href="/bookings" aria-label="Back to my rides">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
+    <MapWorkspace
+      mode={track?.phase ?? "loading"}
+      header={
+        <div className="overflow-hidden rounded-2xl border bg-card shadow-md">
+          <SiteHeader subtitle="My rides" />
+          <Button variant="ghost" className="min-h-11 w-full justify-start px-4" asChild>
+            <Link href="/bookings"><ArrowLeft className="size-4" /> Back to my rides</Link>
           </Button>
-          <h1 className="text-base font-semibold">Live ride tracking</h1>
         </div>
-
-        {meLoading ? (
-          <Skeleton className="h-64 w-full rounded-2xl" />
-        ) : !sessionId ? (
-          <Card>
-            <CardContent className="p-4 text-sm text-muted-foreground">
-              Sign in to track your ride.
-            </CardContent>
-          </Card>
-        ) : error && !track ? (
-          <Card>
-            <CardContent className="p-4 text-sm text-muted-foreground">{error}</CardContent>
-          </Card>
-        ) : !track ? (
-          <Skeleton className="h-64 w-full rounded-2xl" />
-        ) : (
-          <>
-            {error && <p role="status" className="mb-3 text-sm text-muted-foreground">{error}</p>}
-            {track.phase === "unavailable" ? (
-              <Card><CardContent className="p-4 text-sm">Live tracking is unavailable for this booking.</CardContent></Card>
-            ) : (
-              <TrackView
-                track={error ? { ...track, cab: null } : track}
-                route={!error && route?.key === routeKey(track) ? route : null}
-              />
-            )}
-          </>
+      }
+      map={<TrackMap track={activeTrack} cab={freshCab ?? null} coordinates={estimate?.coordinates} />}
+      summary={
+        <div className="space-y-1.5 border-b pb-3">
+          <p className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+            <Radio className={`size-4 ${freshCab ? "text-primary" : ""}`} aria-hidden />
+            {freshCab ? "Live location" : "Ride status"}
+          </p>
+          <h1 className="text-lg font-semibold tracking-tight" aria-live="polite">{status}</h1>
+          {eta != null && <p className="text-sm font-medium">{estimate?.pickupEta != null ? "Estimated pickup" : "Estimated arrival"} in {Math.max(1, Math.ceil(eta / 60))} min
+            {estimate?.distance != null && ` · ${(estimate.distance / 1000).toFixed(1)} km`}
+          </p>}
+        </div>
+      }
+    >
+      <div className="space-y-3 py-2 text-sm">
+        {error && track && <p role="status" className="text-muted-foreground">{error}</p>}
+        {activeTrack?.target && <p className="flex items-center gap-2 font-medium"><MapPin className="size-4 text-primary" aria-hidden />{activeTrack.target.name}</p>}
+        {activeTrack?.driver && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2">
+            <div>
+              <p className="font-semibold">{activeTrack.driver.name}</p>
+              <p className="text-muted-foreground">{activeTrack.driver.cabType} · {activeTrack.driver.plate}</p>
+            </div>
+            {activeTrack.driver.phone && <Button variant="outline" className="min-h-11" asChild>
+              <a href={`tel:${activeTrack.driver.phone}`}><Phone className="size-4" aria-hidden /> Call driver</a>
+            </Button>}
+          </div>
         )}
-      </main>
-      <SiteFooter />
-    </div>
+        {activeTrack?.departureAt && <p>Departure {fmtDateTime(activeTrack.departureAt)}</p>}
+        {freshCab && <p className="text-xs text-muted-foreground">Location updated {fmtDateTime(freshCab.recordedAt)}</p>}
+        {activeTrack && !freshCab && !error && <p className="text-muted-foreground">Waiting for a current driver location.</p>}
+        {track && <p className="font-mono text-xs text-muted-foreground">{track.bookingCode}</p>}
+      </div>
+    </MapWorkspace>
   );
 }
 
-function TrackView({ track, route }: { track: TrackData; route: { coordinates: TrackData["route"]; eta: number | null } | null }) {
+function TrackMap({ track, cab, coordinates }: { track: TrackData | null; cab: TrackData["cab"]; coordinates?: TrackData["route"] }) {
+  const { top, right, bottom, left, canFit } = useMapInsets();
+  const manual = useRef(false);
+  const [cameraReset, setCameraReset] = useState(0);
+  const [mapAttempt, setMapAttempt] = useState(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<import("maplibre-gl").Map | null>(null);
   const maplibreRef = useRef<typeof import("maplibre-gl") | null>(null);
@@ -185,15 +206,13 @@ function TrackView({ track, route }: { track: TrackData; route: { coordinates: T
   const [mapReady, setMapReady] = useState(false);
   const [mapFailed, setMapFailed] = useState(false);
 
-  const cab = track.cab;
-  const eta = route?.eta ?? null;
-
   // Map lifecycle: created once per mount.
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     let disposed = false;
     let animationFrame: number | undefined;
+    let loadTimeout: number | undefined;
     let resizeObserver: ResizeObserver | null = null;
     let resizeCheck: (() => void) | null = null;
 
@@ -204,6 +223,7 @@ function TrackView({ track, route }: { track: TrackData; route: { coordinates: T
         maplibreRef.current = maplibregl;
         maplibregl.setWorkerUrl("/maplibre-gl-worker.mjs");
         const { MAP_STYLE_URL } = await import("@/lib/map-proxy");
+        if (disposed || !containerRef.current) return;
         const map = new maplibregl.Map({
           container: containerRef.current,
           style: process.env.NEXT_PUBLIC_MIRELI_MAP_STYLE_URL || MAP_STYLE_URL,
@@ -213,6 +233,8 @@ function TrackView({ track, route }: { track: TrackData; route: { coordinates: T
           attributionControl: { compact: true },
         });
         mapRef.current = map;
+        map.on("movestart", event => { if (event.originalEvent) manual.current = true; });
+        loadTimeout = window.setTimeout(() => { if (!disposed) setMapFailed(true); }, 10_000);
         map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
         resizeCheck = () => {
           if (!disposed) map.resize();
@@ -224,11 +246,17 @@ function TrackView({ track, route }: { track: TrackData; route: { coordinates: T
         window.visualViewport?.addEventListener("resize", resizeCheck);
         map.on("load", () => {
           if (disposed) return;
+          window.clearTimeout(loadTimeout);
           map.addSource(ROUTE_SOURCE, { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+          map.addLayer({
+            id: ROUTE_SOURCE + "-outline", source: ROUTE_SOURCE, type: "line",
+            layout: { "line-join": "round", "line-cap": "round" },
+            paint: { "line-color": "#ffffff", "line-width": 9 },
+          });
           map.addLayer({
             id: ROUTE_SOURCE, source: ROUTE_SOURCE, type: "line",
             layout: { "line-join": "round", "line-cap": "round" },
-            paint: { "line-color": "#168557", "line-width": 5 },
+            paint: { "line-color": "#12576a", "line-width": 5 },
           });
           setMapReady(true);
           setMapFailed(false);
@@ -256,6 +284,7 @@ function TrackView({ track, route }: { track: TrackData; route: { coordinates: T
     void start();
     return () => {
       disposed = true;
+      window.clearTimeout(loadTimeout);
       if (animationFrame !== undefined) cancelAnimationFrame(animationFrame);
       resizeObserver?.disconnect();
       if (resizeCheck) {
@@ -270,22 +299,24 @@ function TrackView({ track, route }: { track: TrackData; route: { coordinates: T
       mapRef.current?.remove();
       mapRef.current = null;
     };
-  }, []);
+  }, [mapAttempt]);
 
-  const targetLat = track.target?.lat;
-  const targetLng = track.target?.lng;
-  const targetName = track.target?.name;
-  const coordinates = route?.coordinates;
+  const targetLat = track?.target?.lat;
+  const targetLng = track?.target?.lng;
+  const targetName = track?.target?.name;
 
+  const approaching = track?.phase !== "on_the_road";
   useEffect(() => {
     if (!mapReady) return;
-    mapRef.current?.getSource<import("maplibre-gl").GeoJSONSource>(ROUTE_SOURCE)?.setData({
+    const map = mapRef.current;
+    map?.setPaintProperty(ROUTE_SOURCE, "line-dasharray", approaching ? [1.6, 1.3] : [1, 0]);
+    map?.getSource<import("maplibre-gl").GeoJSONSource>(ROUTE_SOURCE)?.setData({
       type: "FeatureCollection",
-      features: coordinates ? [{
+      features: coordinates && coordinates.length >= 2 ? [{
         type: "Feature", properties: {}, geometry: { type: "LineString", coordinates },
       }] : [],
     });
-  }, [mapReady, coordinates]);
+  }, [mapReady, coordinates, approaching]);
 
   // The target switches from pickup to drop-off as the passenger boards.
   useEffect(() => {
@@ -299,21 +330,17 @@ function TrackView({ track, route }: { track: TrackData; route: { coordinates: T
     }
     if (!pickupMarkerRef.current) {
       const element = document.createElement("div");
-      element.className = "size-4 rounded-full border-4 border-[#168557] bg-white shadow";
+      element.className = "mireli-map-marker mireli-map-marker--origin";
       element.setAttribute("aria-hidden", "true");
       pickupMarkerRef.current = new maplibregl.Marker({ element })
         .setLngLat([targetLng, targetLat])
         .addTo(map);
     }
+    pickupMarkerRef.current.getElement().classList.toggle("mireli-map-marker--dropoff", !approaching);
+    pickupMarkerRef.current.getElement().classList.toggle("mireli-map-marker--pickup", approaching);
     pickupMarkerRef.current.setLngLat([targetLng, targetLat])
       .setPopup(new maplibregl.Popup({ offset: 12 }).setText(targetName));
-    const cabPoint = cabMarkerRef.current?.getLngLat();
-    if (cabPoint) {
-      map.fitBounds(new maplibregl.LngLatBounds(cabPoint, cabPoint).extend([targetLng, targetLat]), { padding: 48, maxZoom: 15 });
-    } else {
-      map.jumpTo({ center: [targetLng, targetLat] });
-    }
-  }, [mapReady, targetLng, targetLat, targetName]);
+  }, [mapReady, targetLng, targetLat, targetName, approaching]);
 
   // Cab marker: created on first fix, glided on every later fix.
   useEffect(() => {
@@ -328,18 +355,13 @@ function TrackView({ track, route }: { track: TrackData; route: { coordinates: T
     }
     if (!cabMarkerRef.current) {
       const element = document.createElement("div");
+      element.dataset.liveDriver = "";
       element.className = "pointer-events-none h-11 w-7 bg-[url('/markers/live-cab.svg')] bg-contain bg-center bg-no-repeat drop-shadow-md";
       element.setAttribute("aria-hidden", "true");
       cabMarkerRef.current = new maplibregl.Marker({ element, rotationAlignment: "map" })
         .setLngLat([cab.lng, cab.lat])
         .addTo(map);
       glideRef.current = { lng: cab.lng, lat: cab.lat, toLng: cab.lng, toLat: cab.lat };
-      const target = pickupMarkerRef.current?.getLngLat();
-      if (target) {
-        map.fitBounds(new maplibregl.LngLatBounds(target, target).extend([cab.lng, cab.lat]), { padding: 48, maxZoom: 15 });
-      } else {
-        map.easeTo({ center: [cab.lng, cab.lat], zoom: 13.5, duration: 900 });
-      }
     } else {
       const g = glideRef.current;
       if (g) {
@@ -357,53 +379,50 @@ function TrackView({ track, route }: { track: TrackData; route: { coordinates: T
     }
   }, [mapReady, cab]);
 
-  const phaseLabel =
-    track.phase === "on_the_road"
-      ? "Your cab is on the road"
-      : track.phase === "boarding"
-        ? "Boarding"
-        : track.phase === "scheduled"
-          ? "Waiting for departure"
-          : "Cab assignment pending";
+  const cabLat = cab?.lat;
+  const cabLng = cab?.lng;
+  useEffect(() => {
+    manual.current = false;
+  }, [targetLat, targetLng]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const maplibre = maplibreRef.current;
+    if (!mapReady || !map || !maplibre || !canFit || manual.current) return;
+    const bounds = new maplibre.LngLatBounds();
+    if (targetLng !== undefined && targetLat !== undefined) bounds.extend([targetLng, targetLat]);
+    if (cabLng !== undefined && cabLat !== undefined) bounds.extend([cabLng, cabLat]);
+    for (const [lng, lat] of coordinates ?? []) bounds.extend([lng, lat]);
+    if (bounds.isEmpty()) return;
+    const timer = window.setTimeout(() => {
+      if (manual.current) return;
+      map.fitBounds(bounds, {
+        padding: { top: top + 36, right: right + 58, bottom: bottom + 27, left: left + 27 },
+        maxZoom: 15,
+        duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 550,
+      });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [mapReady, canFit, top, right, bottom, left, targetLat, targetLng, cabLat, cabLng, coordinates, cameraReset]);
 
   return (
-    <div className="space-y-4">
-      <Card className="overflow-hidden">
-        <div className="relative bg-muted">
-          <div ref={containerRef} className="relative h-[300px] w-full overflow-hidden" role="img"
-            aria-label={`Live map of booking ${track.bookingCode}.`} />
-          {!mapReady && (
-            <div className="absolute inset-0 grid place-items-center bg-muted text-sm text-muted-foreground">
-              {mapFailed ? "Map unavailable on this device." : "Loading the live map…"}
-            </div>
-          )}
-        </div>
-        <CardContent className="space-y-2 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <p className="flex items-center gap-1.5 text-sm font-semibold">
-              <Radio className={`h-4 w-4 ${track.cab ? "text-emerald-600" : "text-muted-foreground"}`} />
-              {phaseLabel}
-            </p>
-            <span className="rounded-full bg-secondary px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-secondary-foreground">
-              {track.cab ? "Live" : "Standby"}
-            </span>
+    <div className="relative size-full bg-muted">
+      <div ref={containerRef} className="size-full overflow-hidden" role="region" aria-label="Live ride map" />
+      {mapReady && (cab || targetName) && (
+        <button type="button" aria-label="Frame journey" title="Frame journey" className="journey-map-tools journey-map-buttons absolute grid size-11 place-items-center rounded-xl border bg-card text-primary shadow-md"
+          onClick={() => { manual.current = false; setCameraReset(value => value + 1); }}>
+          <ScanLine className="size-5" aria-hidden />
+        </button>
+      )}
+      {!mapReady && (
+        <div className="journey-map-message pointer-events-none absolute grid place-items-center">
+          <div className="rounded-xl bg-card px-3 py-2 text-center text-sm shadow-md" role="status">
+            {mapFailed ? (
+              <>Map unavailable <button className="pointer-events-auto min-h-9 font-semibold text-primary underline" onClick={() => { setMapFailed(false); setMapAttempt(attempt => attempt + 1); }}>Retry</button></>
+            ) : "Loading the live map…"}
           </div>
-          <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-            <MapPin className="h-4 w-4" />
-            {track.target?.name ?? "See your ticket for the agreed pickup or drop-off"}
-          </p>
-          {track.departureAt && (
-            <p className="text-xs text-muted-foreground">
-              Departure {fmtDateTime(track.departureAt)}
-            </p>
-          )}
-          {track.canEstimatePickup && eta !== null && (
-            <p className="text-sm font-medium">Estimated pickup in {Math.max(1, Math.ceil(eta / 60))} min</p>
-          )}
-          {cab && <p className="text-xs text-muted-foreground">Location updated {fmtDateTime(cab.recordedAt)}</p>}
-          <p className="font-mono text-xs text-muted-foreground">{track.bookingCode}</p>
-        </CardContent>
-      </Card>
+        </div>
+      )}
     </div>
   );
 }
