@@ -36,6 +36,7 @@ vi.mock("@/lib/db", () => ({
       update: mocks.ledgerEntryUpdate,
     },
     credit: { updateMany: mocks.creditUpdateMany },
+    withdrawal: { findMany: async () => [] },
     $transaction: mocks.dbTransaction,
   },
 }));
@@ -47,6 +48,7 @@ vi.mock("@/lib/daraja", () => ({
 }));
 
 import { runReconciliationSweep } from "@/lib/money";
+import { ledgerTxFixture } from "./helpers/ledger-fixture";
 
 const pendingRefund = {
   id: "refund-1",
@@ -65,6 +67,7 @@ beforeEach(() => {
   });
   mocks.transactionQuery.mockResolvedValue([]);
   mocks.dbTransaction.mockImplementation((callback: (tx: unknown) => unknown) => callback({
+    ...ledgerTxFixture(),
     $queryRaw: mocks.transactionQuery,
     booking: { findUnique: mocks.bookingFindUnique, update: mocks.bookingUpdate },
     ledgerEntry: { create: mocks.ledgerEntryCreate },

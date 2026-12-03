@@ -38,6 +38,7 @@ vi.mock("@/lib/daraja", () => ({
 }));
 
 import { settleRefundCallback, submitRefund } from "@/lib/refund-settlement";
+import { ledgerTxFixture } from "./helpers/ledger-fixture";
 
 const refund = {
   id: "refund-1", refundId: "refund-1", status: "pending", method: "b2c", amount: 1000,
@@ -64,6 +65,8 @@ beforeEach(() => {
   mocks.ledgerUpdate.mockResolvedValue({});
   mocks.audit.mockResolvedValue(undefined);
   mocks.transaction.mockImplementation(async (callback: (tx: unknown) => unknown) => callback({
+    ...ledgerTxFixture(),
+    earningsAllocation: { findUnique: async () => null },
     refundAttempt: {
       findUnique: mocks.attemptFindUnique,
       update: mocks.attemptUpdate,

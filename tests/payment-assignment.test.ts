@@ -29,6 +29,7 @@ vi.mock("@/lib/runtime-mode", () => ({ isLocalDemoEnabled: () => false }));
 vi.mock("@/lib/refund-settlement", () => ({ submitRefund: vi.fn() }));
 
 import { confirmBookingPayment } from "@/lib/money";
+import { ledgerTxFixture } from "./helpers/ledger-fixture";
 
 const unpaidBooking = {
   id: "booking-1",
@@ -49,6 +50,7 @@ const ledgerEntry = { id: "ledger-1", bookingId: "booking-1", tripId: "trip-1", 
 
 function configureTransaction({ activeDriver = true } = {}) {
   const tx = {
+    ...ledgerTxFixture(),
     $queryRaw: mocks.queryRaw,
     booking: {
       findUnique: mocks.transactionBookingFindUnique,

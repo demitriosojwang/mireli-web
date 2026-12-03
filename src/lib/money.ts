@@ -8,6 +8,9 @@ import { attemptBookingTicketEmail } from "@/lib/booking-ticket-email";
 import { isLocalDemoEnabled } from "@/lib/runtime-mode";
 import { submitRefund } from "@/lib/refund-settlement";
 import { ACTIVE_BOOKING_STATUSES, BOOKING_MACHINE, casUpdateMany } from "@/lib/state-machines";
+import { computeAllocation, resolveCommissionPolicy } from "@/lib/finance/commission";
+import { kesToMinor } from "@/lib/finance/money";
+import { creditTripEarnings, postCollection } from "@/lib/finance/wallet";
 import {
   calculateLateCancellationCredit,
   describeCancellationCutoff,
@@ -171,8 +174,20 @@ export async function recordCollection(params: {
     if (!booking) throw new Error("Cannot record a collection for a missing booking");
 
     booking = await assignHeldBookingAfterPayment(tx, booking);
-    if (booking.ledgerEntry) return booking.ledgerEntry;
-    return tx.ledgerEntry.create({
+    if (booking.ledgerEntry) {
+      // The collection journal is idempotent on the ledger entry, so a retried
+      // callback can never record the same passenger payment twice.
+      await postCollection(tx, {
+        id: booking.ledgerEntry.id,
+        bookingId: booking.id,
+        tripId: booking.ledgerEntry.tripId,
+        totalAmount: booking.ledgerEntry.totalAmount,
+        cashAmount: booking.ledgerEntry.cashAmount,
+        creditApplied: booking.ledgerEntry.creditApplied,
+      });
+      return booking.ledgerEntry;
+    }
+    const entry = await tx.ledgerEntry.create({
       data: {
         bookingId: params.bookingId,
         tripId: booking.tripId,
@@ -187,6 +202,15 @@ export async function recordCollection(params: {
         status: "held",
       },
     });
+    await postCollection(tx, {
+      id: entry.id,
+      bookingId: booking.id,
+      tripId: entry.tripId,
+      totalAmount: params.totalAmount,
+      cashAmount: params.cashAmount,
+      creditApplied: params.creditApplied,
+    });
+    return entry;
   });
 }
 
@@ -565,30 +589,66 @@ export async function onTripCompleted(tripId: string) {
   if(cfg.payoutMode==="instant_per_trip")for(const id of payoutIds)await executePayout(id);
 }
 
-/** Also called inside a driver command transaction, so its receipt and money state commit together. */
+/**
+ * Settle a completed trip inside the driver's command transaction, so the
+ * receipt and the money state commit together.
+ *
+ * In wallet mode each boarded booking produces an immutable earnings
+ * allocation and one balanced journal that splits the fare into commission,
+ * platform fee and the driver's now-withdrawable balance. The legacy
+ * per-trip payout record path remains for migration only.
+ */
 export async function settleCompletedTrip(tx:Prisma.TransactionClient,tripId:string,commissionRate:number) {
-    const trip=await tx.trip.findUnique({where:{id:tripId},include:{bookings:{include:{ledgerEntry:true}}}});
-    if(!trip || trip.status!=="departed" || !trip.driverId)return [];
-    if(trip.bookings.some(b=>b.status==="confirmed"))throw new Error("Resolve every passenger boarding outcome before completion.");
-    const claimed=await tx.trip.updateMany({where:{id:tripId,status:"departed"},data:{status:"completed",completedAt:new Date()}});
-    if(claimed.count!==1)return [];
-    const ids:string[]=[];
-    for(const booking of trip.bookings) {
-      const entry=booking.ledgerEntry;
-      if(booking.status!=="boarded" || !entry || entry.status!=="held")continue;
-      const split=calculateSettlement(entry.totalAmount,entry.homeSurchargeAmount,entry.platformFeeAmount,Math.round(commissionRate*10000),booking.isCharter&&booking.charterPricingMode!=="stage",entry.vatAmount);
-      // A partially boarded party needs an explicit operations decision about its fare.
-      // Preserve the held funds and show the unsettled statement without guessing a refund policy.
-      const needsReview=booking.noShowSeats>0;
+  // The resolved commission policy is authoritative; the legacy argument stays
+  // so existing callers keep compiling.
+  void commissionRate;
+  const trip=await tx.trip.findUnique({where:{id:tripId},include:{bookings:{include:{ledgerEntry:true}}}});
+  if(!trip || trip.status!=="departed" || !trip.driverId)return [];
+  if(trip.bookings.some(b=>b.status==="confirmed"))throw new Error("Resolve every passenger boarding outcome before completion.");
+  const claimed=await tx.trip.updateMany({where:{id:tripId,status:"departed"},data:{status:"completed",completedAt:new Date()}});
+  if(claimed.count!==1)return [];
+  const cfg=await tx.platformConfig.findUnique({where:{id:"main"}});
+  const walletMode=cfg?.driverWalletEnabled ?? true;
+  const now=new Date();
+  const legacyPayoutIds:string[]=[];
+  for(const booking of trip.bookings) {
+    const entry=booking.ledgerEntry;
+    if(booking.status!=="boarded" || !entry || entry.status!=="held")continue;
+    const policy=await resolveCommissionPolicy(tx,{driverId:trip.driverId,category:booking.isCharter?"charter":"shared",at:now});
+    const allocation=computeAllocation({
+      fareMinor:kesToMinor(entry.totalAmount),
+      surchargeMinor:kesToMinor(entry.homeSurchargeAmount),
+      platformFeeMinor:kesToMinor(entry.platformFeeAmount),
+      isCharter:booking.isCharter,
+      policy,
+    });
+    // A partially boarded party needs an explicit operations decision about its
+    // fare. Preserve the held funds and leave the earning pending for review.
+    const needsReview=booking.noShowSeats>0;
+    await tx.earningsAllocation.create({data:{
+      tripId,bookingId:booking.id,driverId:trip.driverId,
+      fareMinor:kesToMinor(entry.totalAmount),surchargeMinor:kesToMinor(entry.homeSurchargeAmount),
+      platformFeeMinor:allocation.platformFeeMinor,commissionMinor:allocation.commissionMinor,
+      netMinor:allocation.netMinor,commissionPolicyId:policy.id,commissionRateBps:policy.rateBps,
+      policySnapshot:policy.snapshot,status:needsReview?"pending":"available",releasedAt:needsReview?null:now,
+    }});
+    if(walletMode) {
+      if(!needsReview)await creditTripEarnings(tx,{tripId,bookingId:booking.id,driverId:trip.driverId,
+        fareMinor:kesToMinor(entry.totalAmount),surchargeMinor:kesToMinor(entry.homeSurchargeAmount),
+        platformFeeMinor:allocation.platformFeeMinor,commissionMinor:allocation.commissionMinor,netMinor:allocation.netMinor});
+    } else {
       const payout=await tx.payoutRecord.create({data:{driverId:trip.driverId,tripId,ledgerEntryId:entry.id,
-        grossFareTotal:split.gross,commissionAmount:split.commission,homeSurchargeAmount:split.surcharge,platformFeeAmount:split.platformFee,netPayoutAmount:split.net,status:needsReview?"needs_review":"queued",
+        grossFareTotal:entry.totalAmount,commissionAmount:Math.round(allocation.commissionMinor/100),
+        homeSurchargeAmount:entry.homeSurchargeAmount,platformFeeAmount:Math.round(allocation.platformFeeMinor/100),
+        netPayoutAmount:Math.round(allocation.netMinor/100),status:needsReview?"needs_review":"queued",
         failureReason:needsReview?"Partial party no-show: settlement requires operations review.":null}});
-      if(!needsReview)await tx.ledgerEntry.update({where:{id:entry.id},data:{status:"driver_payable",statusChangedAt:new Date()}});
-      await tx.booking.update({where:{id:booking.id},data:{status:"completed"}});
-      if(!needsReview)ids.push(payout.id);
+      if(!needsReview)legacyPayoutIds.push(payout.id);
     }
-    await tx.auditLog.create({data:{actorId:"system",actorRole:"system",actorName:"Settlement service",action:"trip.completed",entity:"trip",entityId:tripId,metadata:JSON.stringify({payoutsCreated:ids.length})}});
-    return ids;
+    if(!needsReview)await tx.ledgerEntry.update({where:{id:entry.id},data:{status:"driver_payable",statusChangedAt:now}});
+    await tx.booking.update({where:{id:booking.id},data:{status:"completed"}});
+  }
+  await tx.auditLog.create({data:{actorId:"system",actorRole:"system",actorName:"Settlement service",action:"trip.completed",entity:"trip",entityId:tripId,metadata:JSON.stringify({walletMode,payoutsCreated:legacyPayoutIds.length})}});
+  return legacyPayoutIds;
 }
 
 /** Executes one queued payout via B2C. Failure flags for admin review —
@@ -600,7 +660,9 @@ export async function executePayout(payoutId: string): Promise<boolean> {
 
 /** Queued records are the durable jobs; request completion is only a prompt to drain them. */
 export async function dispatchInstantPayouts(driverId:string,tripId:string) {
-  const cfg=await getConfig();if(cfg.payoutMode!=="instant_per_trip")return;
+  const cfg=await getConfig();
+  // In wallet mode the driver withdraws their own balance; nothing is pushed.
+  if(cfg.driverWalletEnabled || cfg.payoutMode!=="instant_per_trip")return;
   const records=await db.payoutRecord.findMany({where:{driverId,tripId,status:"queued"},take:100});
   for(const record of records)try{await executePayout(record.id);}catch(error){
     await db.payoutRecord.updateMany({where:{id:record.id,status:"queued"},data:{failureReason:error instanceof DriverError?error.message:"Transfer preparation requires operations review."}});
@@ -670,6 +732,7 @@ export async function runReconciliationSweep(
     failedPayments: 0,
     completedRefunds: 0,
     flaggedStuckRefunds: 0,
+    flaggedWithdrawals: 0,
     expiredCredits: 0,
   };
 
@@ -763,7 +826,27 @@ export async function runReconciliationSweep(
     }
   }
 
-  // 3. Expire stale credits
+  // 3. Provider submissions that never resolved inside the review window are
+  //    escalated, not retried: the reservation stays until finance reconciles.
+  const staleWithdrawals = await db.withdrawal.findMany({
+    where: {
+      status: { in: ["submitted", "processing"] },
+      submittedAt: { lt: new Date(now.getTime() - cfg.stuckPayoutHours * 60 * 60 * 1000) },
+    },
+    take: 50,
+  });
+  for (const withdrawal of staleWithdrawals) {
+    const escalated = await db.withdrawal.updateMany({
+      where: { id: withdrawal.id, status: withdrawal.status },
+      data: {
+        status: "review_required",
+        failureReason: "No provider result within the review window. Funds stay reserved until reconciliation.",
+      },
+    });
+    if (escalated.count) summary.flaggedWithdrawals++;
+  }
+
+  // 4. Expire stale credits
   summary.expiredCredits = await expireStaleCredits();
 
   await db.platformConfig.update({
@@ -819,6 +902,14 @@ export async function confirmBookingPayment(
         collectedAt: booking.cashDue > 0 ? new Date() : null,
         status: "held",
       },
+    });
+    await postCollection(dbTx, {
+      id: ledgerEntry.id,
+      bookingId: booking.id,
+      tripId: ledgerEntry.tripId,
+      totalAmount: booking.fareAmount,
+      cashAmount: booking.cashDue,
+      creditApplied: booking.creditApplied,
     });
     return { booking, ledgerEntry };
   });

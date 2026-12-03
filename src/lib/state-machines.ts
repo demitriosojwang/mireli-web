@@ -72,7 +72,7 @@ export async function casUpdateMany<S extends string>(
   model: "booking" | "trip" | "mpesaTransaction" | "ledgerEntry" | "refundRecord"
     | "refundAttempt" | "payoutRecord" | "payoutAttempt" | "credit"
     | "ticketEmailDelivery" | "driver" | "driverApplication"
-    | "driverTripProgress" | "driverSupportCase" | "driverPayoutDestination",
+    | "driverTripProgress" | "driverSupportCase" | "driverPayoutDestination" | "withdrawal",
   where: Record<string, unknown>,
   machine: Machine<S>,
   from: S | readonly S[],
@@ -243,6 +243,31 @@ export const PAYOUT_RECORD_MACHINE: Machine<PayoutRecordStatus> = {
     needs_review: ["processing", "completed", "failed"],
     completed: [],
     failed: [],
+  },
+};
+
+/**
+ * A driver-initiated withdrawal. `unknown` and `review_required` both keep the
+ * reservation: only a definite provider result or a documented finance
+ * reconciliation may release or finalize the funds.
+ */
+export type WithdrawalStatus =
+  | "requested" | "reserved" | "submitted" | "processing" | "succeeded"
+  | "failed" | "unknown" | "review_required" | "reversed";
+
+export const WITHDRAWAL_MACHINE: Machine<WithdrawalStatus> = {
+  name: "Withdrawal",
+  states: ["requested", "reserved", "submitted", "processing", "succeeded", "failed", "unknown", "review_required", "reversed"],
+  transitions: {
+    requested: ["reserved", "failed"],
+    reserved: ["submitted", "failed", "review_required", "reversed"],
+    submitted: ["processing", "succeeded", "failed", "unknown"],
+    processing: ["succeeded", "failed", "unknown", "review_required"],
+    unknown: ["succeeded", "failed", "review_required"],
+    review_required: ["succeeded", "failed", "reversed"],
+    succeeded: ["reversed"],
+    failed: ["reversed"],
+    reversed: [],
   },
 };
 

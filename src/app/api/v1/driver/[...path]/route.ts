@@ -4,6 +4,9 @@ import {DriverError, integer} from "@/lib/driver/errors";
 import {onboarding, saveProfile, submitApplication, uploadDocument, removePendingDocument, driverEligibility} from "@/lib/driver/onboarding";
 import {maxDocumentBytes} from "@/lib/driver/catalogue";
 import {driverEarnings,requestDriverPayout} from "@/lib/driver/earnings";
+import {walletSnapshot,walletTransactions} from "@/lib/finance/wallet";
+import {walletSummary,walletStatement,statementCsv,withdrawalReceipt} from "@/lib/finance/statements";
+import {requestWithdrawal,driverWithdrawals,driverWithdrawal} from "@/lib/finance/withdrawals";
 import {supportCases,createSupportCase} from "@/lib/driver/support";
 import {driverTrips,driverTripCommand} from "@/lib/driver/trips";
 import {requestPayoutDestination} from "@/lib/driver/beneficiary";
@@ -59,6 +62,24 @@ async function handler(req:Request,context:Context) {
     else if(path==="onboarding/submissions" && req.method==="POST") result=await submitApplication(driverId,await json());
     else if(path==="earnings" && req.method==="GET") result=await driverEarnings(driverId,new URL(req.url));
     else if(path==="payouts" && req.method==="POST") result=await requestDriverPayout(driverId,await json());
+    else if(path==="wallet" && req.method==="GET") result=await walletSnapshot(driverId);
+    else if(path==="wallet/summary" && req.method==="GET") result=await walletSummary(driverId,new URL(req.url));
+    else if(path==="wallet/transactions" && req.method==="GET") result=await walletTransactions(driverId,new URL(req.url));
+    else if(path==="wallet/withdrawals" && req.method==="GET") result=await driverWithdrawals(driverId,new URL(req.url));
+    else if(path==="wallet/withdrawals" && req.method==="POST") {
+      await enforceRouteLimit(driverId, "withdrawal", 5, 300);
+      result=await requestWithdrawal(driverId,await json());
+    }
+    else if(/^wallet\/withdrawals\/[a-zA-Z0-9_-]{4,80}$/.test(path) && req.method==="GET") result=await driverWithdrawal(driverId,path.split("/")[2]);
+    else if(/^wallet\/receipts\/[a-zA-Z0-9_-]{4,80}$/.test(path) && req.method==="GET") result=await withdrawalReceipt(driverId,path.split("/")[2]);
+    else if(path==="wallet/statement" && req.method==="GET") {
+      const url=new URL(req.url);
+      if(url.searchParams.get("format")==="csv") {
+        const csv=await statementCsv(driverId,url);
+        return new Response(csv.body,{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":`attachment; filename="${csv.filename}"`,"Cache-Control":"no-store"}});
+      }
+      result=await walletStatement(driverId,url);
+    }
     else if(path==="payout-destination" && req.method==="POST")result=await requestPayoutDestination(driverId,await json());
     else if(path==="trips" && req.method==="GET")result=await driverTrips(driverId);
     else if(path==="airport-transfers" && req.method==="GET")result=await driverAirportTransfers(driverId);

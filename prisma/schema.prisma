@@ -54,6 +54,9 @@ model Driver {
   tripActions DriverTripAction[]
   payoutDestination DriverPayoutDestination?
   profilePhoto DriverProfilePhoto?
+  wallet            DriverWallet?
+  earningsAllocations EarningsAllocation[]
+  withdrawals       Withdrawal[]
 }
 
 model AirportTransfer {
@@ -610,6 +613,19 @@ model PlatformConfig {
   admin2faCode               String    @default("mireli2026")
   lastPayoutRunAt            DateTime?
   lastReconciliationAt       DateTime?
+  // ─── Driver earnings wallet & withdrawal policy ───────────────────────────
+  // When the wallet is authoritative, a completed trip credits the driver's
+  // withdrawable balance; the platform no longer pushes a B2C transfer on its
+  // own. Legacy per-trip pushing remains available for migration only.
+  driverWalletEnabled        Boolean   @default(true)
+  payoutsPaused               Boolean   @default(false) // emergency stop: balances are preserved
+  withdrawalMinMinor          Int       @default(10000) // KSh 100
+  withdrawalMaxMinor          Int       @default(5000000) // KSh 50,000 per withdrawal
+  withdrawalFeeMinor          Int       @default(0) // deducted from the requested amount
+  withdrawalDailyLimitMinor   Int       @default(10000000) // KSh 100,000 per Nairobi day
+  withdrawalDailyCount        Int       @default(3)
+  founderSharesJson           String    @default("[]") // [{"name":"...","shareBps":5000}] must total 10000
+  settlementDay               Int       @default(1) // day of month the previous period closes
   updatedAt                  DateTime  @updatedAt
 }
 
@@ -623,6 +639,205 @@ model AuditLog {
   entityId  String
   metadata  String? // JSON
   createdAt DateTime @default(now())
+}
+
+// ─── Finance: commission policy, double-entry ledger, wallet, settlements ────
+
+// The commission engine resolves the applicable policy at trip completion and
+// snapshots it onto the earnings allocation. A later rate change never rewrites
+// a historical earning, and the old policy is superseded rather than edited.
+model CommissionPolicy {
+  id                String   @id @default(cuid())
+  name              String
+  kind              String   @default("percentage") // percentage | fixed
+  rateBps           Int      @default(0) // 0..10000 for percentage policies
+  fixedAmountMinor  Int      @default(0) // fixed commission per trip, minor units
+  driverId          String? // contractual rate for one driver
+  vehicleCategory   String? // shared | charter, or a configured cab type
+  promotional       Boolean  @default(false)
+  effectiveFrom     DateTime @default(now())
+  effectiveTo       DateTime?
+  supersededAt      DateTime?
+  createdBy         String
+  note              String?
+  createdAt         DateTime @default(now())
+  @@index([effectiveFrom, effectiveTo])
+  @@index([driverId, effectiveFrom])
+}
+
+// Chart of accounts. Balances are derived from postings, never stored as a
+// single mutable number on an account row.
+model LedgerAccount {
+  id        String          @id // stable code, e.g. "driver_available"
+  name      String
+  type      String // asset | liability | revenue | expense | equity
+  postings  LedgerPosting[]
+  createdAt DateTime        @default(now())
+}
+
+// One immutable journal. `sourceKey` is the idempotency key: the financial
+// event it describes can only ever be recorded once.
+model JournalEntry {
+  id           String          @id @default(cuid())
+  reference    String          @unique // audit reference shown in reports
+  sourceKey    String          @unique
+  kind         String // collection | earnings | refund | withdrawal | disbursement | expense | settlement | distribution | reversal | adjustment | credit
+  description  String
+  occurredAt   DateTime
+  actorId      String
+  actorRole    String
+  bookingId    String?
+  tripId       String?
+  withdrawalId String?
+  settlementId String?
+  reversalOfId String?
+  createdAt    DateTime        @default(now())
+  postings     LedgerPosting[]
+  @@index([kind, occurredAt])
+  @@index([occurredAt])
+}
+
+// Debits and credits. The engine refuses to write an unbalanced journal.
+model LedgerPosting {
+  id          String       @id @default(cuid())
+  journalId   String
+  journal     JournalEntry @relation(fields: [journalId], references: [id], onDelete: Restrict)
+  accountId   String
+  account     LedgerAccount @relation(fields: [accountId], references: [id])
+  driverId    String? // driver-scoped sub-ledger
+  direction   String // debit | credit
+  amountMinor Int
+  createdAt   DateTime     @default(now())
+  @@index([accountId, driverId])
+  @@index([journalId])
+}
+
+// Materialized driver balance for fast, safe reservations. Every change is
+// written in the same transaction as its journal, and the ledger stays the
+// authority: reconciliation compares this row against the postings.
+model DriverWallet {
+  driverId       String   @id
+  driver         Driver   @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  availableMinor Int      @default(0)
+  reservedMinor  Int      @default(0)
+  version        Int      @default(0)
+  updatedAt      DateTime @updatedAt
+}
+
+// Per-booking financial breakdown created when a trip completes: the gross
+// fare, the commission actually applied, and the driver's net earning.
+model EarningsAllocation {
+  id                 String    @id @default(cuid())
+  tripId             String
+  bookingId          String    @unique
+  driverId           String
+  driver             Driver    @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  fareMinor          Int
+  surchargeMinor     Int       @default(0)
+  platformFeeMinor   Int       @default(0)
+  commissionMinor    Int       @default(0)
+  netMinor           Int
+  commissionPolicyId String?
+  commissionRateBps  Int       @default(0)
+  policySnapshot     String // JSON snapshot of the policy applied
+  status             String    @default("pending") // pending | available | reversed
+  createdAt          DateTime  @default(now())
+  releasedAt         DateTime?
+  @@index([driverId, createdAt])
+  @@index([tripId])
+}
+
+// A driver-initiated withdrawal (kind "driver") or an approved founder
+// distribution payout (kind "founder"). Money is reserved before submission
+// and only released when the provider outcome is definite.
+model Withdrawal {
+  id                 String              @id @default(cuid())
+  reference          String              @unique
+  kind               String              @default("driver") // driver | founder
+  driverId           String?
+  driver             Driver?             @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  amountMinor        Int
+  feeMinor           Int                 @default(0)
+  receivedMinor      Int
+  status             String              @default("requested") // requested | reserved | submitted | processing | succeeded | failed | unknown | review_required | reversed
+  idempotencyKey     String?
+  destinationPhone   String
+  destinationId      String?
+  destinationVersion Int?
+  failureReason      String?
+  reviewNote         String?
+  requestedAt        DateTime            @default(now())
+  reservedAt         DateTime?
+  submittedAt        DateTime?
+  settledAt          DateTime?
+  reversedAt         DateTime?
+  updatedAt          DateTime            @updatedAt
+  attempts           WithdrawalAttempt[]
+  @@unique([driverId, idempotencyKey])
+  @@index([driverId, requestedAt])
+  @@index([status, requestedAt])
+}
+
+// A single provider submission. The callback capability hash is unique, so a
+// duplicated or replayed callback cannot settle the same transfer twice.
+model WithdrawalAttempt {
+  id             String     @id @default(cuid())
+  withdrawalId   String
+  withdrawal     Withdrawal @relation(fields: [withdrawalId], references: [id], onDelete: Restrict)
+  callbackHash   String     @unique
+  receiverPhone  String
+  amountMinor    Int
+  state          String     @default("submitted") // submitted | processing | unknown | succeeded | failed
+  conversationId String?    @unique
+  originatorId   String?    @unique
+  receipt        String?    @unique
+  resultCode     String?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  @@index([withdrawalId, state])
+}
+
+// Monthly company closing in Africa/Nairobi. Distribution never consumes money
+// that belongs to drivers or passengers: the guards are recorded on the row.
+model Settlement {
+  id                     String                @id @default(cuid())
+  period                 String                @unique // YYYY-MM
+  status                 String                @default("open") // open | closed | distributed
+  collectedMinor         Int                   @default(0)
+  driverEarningsMinor    Int                   @default(0)
+  commissionMinor        Int                   @default(0)
+  feesMinor              Int                   @default(0)
+  payoutsMinor           Int                   @default(0)
+  refundsMinor           Int                   @default(0)
+  operatingExpensesMinor Int                   @default(0)
+  distributableMinor     Int                   @default(0)
+  driverLiabilityMinor   Int                   @default(0)
+  companyCashMinor       Int                   @default(0)
+  providerFundsVerified  Boolean               @default(false)
+  closedAt               DateTime?
+  closedBy               String?
+  approvedBy             String?
+  distributions          FounderDistribution[]
+  createdAt              DateTime              @default(now())
+}
+
+model FounderDistribution {
+  id               String      @id @default(cuid())
+  settlementId     String
+  settlement       Settlement  @relation(fields: [settlementId], references: [id])
+  ownerName        String
+  shareBps         Int
+  amountMinor      Int
+  status           String      @default("pending") // pending | approved | submitted | paid | failed
+  payoutPhone      String?
+  approvedBy       String?
+  approvedAt       DateTime?
+  secondApproverId String?
+  withdrawalId     String?     @unique
+  paidAt           DateTime?
+  failureReason    String?
+  createdAt        DateTime    @default(now())
+  @@unique([settlementId, ownerName])
 }
 
 model StaffAccount {

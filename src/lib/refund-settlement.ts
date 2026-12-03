@@ -4,6 +4,8 @@ import * as daraja from "@/lib/daraja";
 import { isLocalDemoEnabled } from "@/lib/runtime-mode";
 import { DriverError } from "@/lib/driver/errors";
 import { audit } from "@/lib/audit";
+import { postJournal } from "@/lib/finance/ledger";
+import { kesToMinor } from "@/lib/finance/money";
 
 type RefundCallback = {
   ResultCode?: string | number;
@@ -244,6 +246,30 @@ async function finalizeRefund(attemptId: string, result: RefundCallback, simulat
         status: totalRefunded >= ledger.cashAmount ? "refunded" : "partially_refunded",
         statusChangedAt: now,
       } });
+      // A refund of an unallocated collection reverses the held fare. Once the
+      // trip has been settled the driver may already have been paid, so the
+      // refund is recorded for finance instead of being invented in the books.
+      const allocated = await tx.earningsAllocation.findUnique({ where: { bookingId: snapshot.refund.bookingId }, select: { id: true } });
+      if (!allocated) {
+        await postJournal(tx, {
+          sourceKey: `refund:${snapshot.refund.id}`,
+          kind: "refund",
+          description: `Passenger refund for booking ${snapshot.refund.bookingId}`,
+          actorId: "system",
+          actorRole: "system",
+          bookingId: snapshot.refund.bookingId,
+          postings: [
+            { account: "unsettled_fare_liability", direction: "debit", amountMinor: kesToMinor(snapshot.refund.amount) },
+            { account: "passenger_collections", direction: "credit", amountMinor: kesToMinor(snapshot.refund.amount) },
+          ],
+        });
+      } else {
+        await tx.auditLog.create({ data: {
+          actorId: "system", actorName: "Refund service", actorRole: "system",
+          action: "money.refund_after_settlement", entity: "refund", entityId: snapshot.refundId,
+          metadata: JSON.stringify({ note: "Fare already allocated to a driver; a compensating finance adjustment is required.", amount: snapshot.refund.amount }),
+        } });
+      }
     }
     return true;
   });

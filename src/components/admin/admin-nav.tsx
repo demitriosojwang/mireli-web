@@ -20,6 +20,7 @@ const NAV = [
   { href: "/admin/driver-support", label: "Support" },
   { href: "/admin/driver-payout-destinations", label: "Beneficiaries" },
   { href: "/admin/money", label: "Ledger" },
+  { href: "/admin/finance", label: "Finance" },
   { href: "/admin/reconciliation", label: "Recon" },
   { href: "/admin/payments", label: "Payments" },
   { href: "/admin/config", label: "Config" },

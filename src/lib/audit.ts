@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 export async function audit(params: {
   actorId: string;
   actorName: string;
-  actorRole: "passenger" | "admin" | "system";
+  actorRole: "passenger" | "admin" | "system" | "driver" | "finance" | "compliance";
   action: string;
   entity: string;
   entityId: string;
