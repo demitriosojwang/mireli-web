@@ -6,9 +6,8 @@ import { isPublishedStagePin } from "@/lib/stage-pin";
 const MAX_STOPS = 240;
 
 /**
- * Published stop geometry for the passenger map. Stop names and coordinates are
- * already public through the point-search endpoint; this adds the full ordered
- * network so the map can draw the route without a search query.
+ * Published SGR stops for the passenger map and stage browser. Keep stages
+ * with withheld coordinates searchable without offering directions to them.
  */
 export async function GET() {
   try {
@@ -33,20 +32,18 @@ export async function GET() {
       take: MAX_STOPS,
     });
 
+    const catalogue = stops.map((stop) => {
+      const { lat, lng, ...stage } = stop;
+      return {
+        stage: { ...stage, routeId: stage.route.id, routeName: stage.route.name },
+        pin: isPublishedStagePin(stop) ? { lat, lng } : null,
+      };
+    });
+
     return NextResponse.json({
       origin: PASSENGER_TERMINUS,
-      stops: stops.filter(isPublishedStagePin).map((stop) => ({
-        id: stop.id,
-        name: stop.name,
-        lat: stop.lat,
-        lng: stop.lng,
-        routeId: stop.route.id,
-        routeName: stop.route.name,
-        order: stop.order,
-        fare: stop.fare,
-        homeSurcharge: stop.homeSurcharge,
-        route: stop.route,
-      })),
+      stops: catalogue.flatMap(({ stage, pin }) => pin ? [{ ...stage, ...pin }] : []),
+      unmappedStops: catalogue.flatMap(({ stage, pin }) => pin ? [] : [stage]),
     });
   } catch (error) {
     const code = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"

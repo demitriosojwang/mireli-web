@@ -40,6 +40,7 @@ import { getBookingPaymentPreflight } from "@/lib/booking-payment-preflight";
 import { MAX_STAGE_SEARCH_LENGTH, MIN_STAGE_SEARCH_LENGTH, isStageSearchReady } from "@/lib/stage-search";
 import { PassengerPlaceLookup, type PassengerPlace } from "@/components/passenger/PassengerPlaceLookup";
 import PickupMap, { type MapPoint, type RideMapSelection } from "@/components/passenger/PickupMap";
+import { SgrMapCatalogue } from "@/components/passenger/sgr-map-catalogue";
 import { nearestConfiguredStage, type OffstageStage } from "@/lib/offstage-quote-core";
 import {
   DatePicker,
@@ -171,6 +172,8 @@ export default function Home() {
   const [eligibleDriverCount, setEligibleDriverCount] = useState<number | null>(null);
   const [driverVehicleTypes, setDriverVehicleTypes] = useState<DriverVehicleType[]>([]);
   const [mapStops, setMapStops] = useState<(MapPoint & PointSearchResult)[]>([]);
+  const [unmappedStops, setUnmappedStops] = useState<PointSearchResult[]>([]);
+  const [sgrMapRouteId, setSgrMapRouteId] = useState("");
   const [airportMap, setAirportMap] = useState<RideMapSelection | null>(null);
   const [timetable, setTimetable] = useState<TrainRow[]>([]);
   const [timetableStatus, setTimetableStatus] = useState<CatalogueStatus>("loading");
@@ -333,13 +336,19 @@ export default function Home() {
           setDriverVehicleTypes([]);
         }
       });
-    api<{ stops: (MapPoint & PointSearchResult)[] }>("/api/route-map", {
+    api<{ stops: (MapPoint & PointSearchResult)[]; unmappedStops?: PointSearchResult[] }>("/api/route-map", {
       signal: controller.signal,
       timeoutMs: CATALOGUE_TIMEOUT_MS,
     })
-      .then((response) => setMapStops(response.stops ?? []))
+      .then((response) => {
+        setMapStops(response.stops ?? []);
+        setUnmappedStops(response.unmappedStops ?? []);
+      })
       .catch(() => {
-        if (!controller.signal.aborted) setMapStops([]);
+        if (!controller.signal.aborted) {
+          setMapStops([]);
+          setUnmappedStops([]);
+        }
       });
     return () => controller.abort();
   }, [catalogueRetry]);
@@ -735,7 +744,7 @@ export default function Home() {
     setBookingStartError(null);
   }
 
-  function selectSgrStop(point: PointSearchResult) {
+  const selectSgrStop = useCallback((point: PointSearchResult) => {
     setBookingStartError(null);
     setSgrAddress(null);
     setSgrAddressText("");
@@ -743,10 +752,11 @@ export default function Home() {
     setSgrMapExpanded(false);
     setCharter(false);
     setHomePickup(false);
+    setSgrMapRouteId(point.routeId);
     setSelectedPoint({ point, route: point.route, coast: coastOf(point.route.name) });
     setJourneyCollapsed(Boolean(trainKey));
     setPointPickerOpen(false);
-  }
+  }, [trainKey]);
 
   function selectSgrAddress(place: PassengerPlace) {
     setSgrAddress(place);
@@ -773,13 +783,56 @@ export default function Home() {
   const visibleAirportMap = airportMode ? airportMap : null;
   const showMobileMap = sgrMapExpanded || sgrPinPicking;
   const sgrPrivatePin = homePickup ? sgrAddress : null;
-  const selectedSgrPin = sgrPrivatePin ?? mapStops.find((stop) => stop.id === selectedPoint?.point.id);
-  const sgrMapPins = useMemo(() => sgrPrivatePin ? [...mapStops, sgrPrivatePin] : mapStops, [mapStops, sgrPrivatePin]);
+  const sgrStages = useMemo(() => [
+    ...mapStops.map((point) => ({ ...point, mapped: true })),
+    ...unmappedStops.map((point) => ({ ...point, mapped: false })),
+  ].sort((a, b) => a.route.name.localeCompare(b.route.name) || a.order - b.order), [mapStops, unmappedStops]);
+  const mapRouteId = sgrStages.some((stage) => stage.routeId === sgrMapRouteId) ? sgrMapRouteId : "";
+  const sgrMapPins = useMemo(() => {
+    const pins = mapRouteId ? mapStops.filter((stop) => stop.routeId === mapRouteId) : mapStops;
+    return sgrPrivatePin ? [...pins, sgrPrivatePin] : pins;
+  }, [mapRouteId, mapStops, sgrPrivatePin]);
+  const selectedSgrPin = sgrPrivatePin ?? sgrMapPins.find((stop) => stop.id === selectedPoint?.point.id);
+  const selectMapStage = useCallback((id: string) => {
+    const stage = sgrStages.find((point) => point.id === id);
+    if (!stage) return;
+    selectSgrStop(stage);
+    setSgrMapExpanded(true);
+  }, [selectSgrStop, sgrStages]);
 
   function toggleSgrMap() {
     flushSync(() => setSgrMapExpanded((expanded) => !expanded));
     if (!showMobileMap) rideMapPanel.current?.scrollIntoView({ block: "start" });
   }
+
+  const rideMap = (
+    <PickupMap
+      stops={airportMode ? visibleAirportMap?.stops : sgrMapPins}
+      selectedStopId={airportMode ? visibleAirportMap?.selectedStopId : selectedSgrPin?.id}
+      live={!airportMode}
+      cabCount={eligibleDriverCount ?? 0}
+      fitStops={airportMode ? Boolean(visibleAirportMap?.selectedStopId) : Boolean(selectedSgrPin)}
+      fitOverview={!airportMode}
+      compactStageMarkers={!airportMode}
+      onSelectStop={airportMode ? visibleAirportMap?.onSelectStop : selectMapStage}
+      routeOrigin={visibleAirportMap?.routeOrigin}
+      cabs={visibleAirportMap?.cabs}
+      onPickCoordinate={airportMode
+        ? visibleAirportMap?.onPickCoordinate
+        : sgrPinPicking && charter && homePickup ? pinSgrAddress : undefined}
+      showOriginMarker={!airportMode}
+      showDrivingDirections={!airportMode || Boolean(visibleAirportMap?.routeOrigin && visibleAirportMap?.selectedStopId)}
+      reverse={airportMode ? visibleAirportMap?.reverse : direction === "TO_TERMINUS"}
+      caption={airportMode ? "Airport transfer map" : "SGR ride map"}
+      detail={airportMode
+        ? visibleAirportMap?.detail ?? "Search for an airport."
+        : sgrPinPicking ? "Tap the map to pin your charter destination."
+        : selectedSgrPin?.name ?? "Tap a stage or browse the route below."}
+      heightClassName={airportMode
+        ? "h-64 supports-[height:1svh]:h-[clamp(240px,42svh,420px)] lg:h-[min(62vh,540px)]"
+        : "h-72 supports-[height:1svh]:h-[clamp(264px,43svh,400px)] lg:h-[min(62vh,540px)]"}
+    />
+  );
 
   return (
     <div className={cn("flex min-h-dvh flex-col", compactSgrBooking ? "bg-card" : "bg-background")}>
@@ -860,35 +913,17 @@ export default function Home() {
             compactSgrBooking && !showMobileMap && "hidden lg:block",
           )}
         >
-          <PickupMap
-            stops={airportMode ? visibleAirportMap?.stops : sgrMapPins}
-            selectedStopId={airportMode ? visibleAirportMap?.selectedStopId : selectedSgrPin?.id}
-            live={!airportMode}
-            cabCount={eligibleDriverCount ?? 0}
-            fitStops={airportMode ? Boolean(visibleAirportMap?.selectedStopId) : Boolean(selectedSgrPin)}
-            onSelectStop={airportMode ? visibleAirportMap?.onSelectStop : (id) => {
-              const stop = mapStops.find((point) => point.id === id);
-              if (stop) selectSgrStop(stop);
-            }}
-            routeOrigin={visibleAirportMap?.routeOrigin}
-            cabs={visibleAirportMap?.cabs}
-            onPickCoordinate={airportMode
-              ? visibleAirportMap?.onPickCoordinate
-              : sgrPinPicking && charter && homePickup ? pinSgrAddress : undefined}
-            showOriginMarker={!airportMode}
-            showDrivingDirections={!airportMode || Boolean(visibleAirportMap?.routeOrigin && visibleAirportMap?.selectedStopId)}
-            reverse={airportMode ? visibleAirportMap?.reverse : direction === "TO_TERMINUS"}
-            caption={airportMode ? "Airport transfer map" : "SGR ride map"}
-            detail={airportMode
-              ? visibleAirportMap?.detail ?? "Search for an airport."
-              : sgrPinPicking
-                ? "Tap the map to pin your charter destination."
-                : sgrPrivatePin?.name ?? selectedPoint?.point.name ?? "Tap a stop or search by name."}
-            heightClassName={cn(
-              compactSgrBooking ? "h-40 sm:h-52 lg:h-[min(62vh,540px)]" : "h-64 supports-[height:1svh]:h-[clamp(240px,42svh,420px)] lg:h-[min(62vh,540px)]",
-              showBookingAction && !sgrPinPicking && "max-sm:h-32",
-            )}
-          />
+          {airportMode ? rideMap : (
+            <SgrMapCatalogue
+              stages={sgrStages}
+              routeId={mapRouteId}
+              selectedStageId={selectedPoint?.point.id}
+              onRouteChange={setSgrMapRouteId}
+              onStageSelect={selectMapStage}
+            >
+              {rideMap}
+            </SgrMapCatalogue>
+          )}
         </div>
         <div className="relative z-10 -mt-3 min-w-0 space-y-4 rounded-t-2xl bg-card px-2 pt-4 lg:col-start-2 lg:row-start-1 lg:mt-0 lg:rounded-xl lg:px-4 lg:pb-4">
         {airportMode ? (

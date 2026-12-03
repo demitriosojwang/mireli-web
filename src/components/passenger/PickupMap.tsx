@@ -45,8 +45,11 @@ type PickupMapProps = {
   showLocation?: boolean;
   /** Poll the newest GPS fix of every active pooled cab and glide the markers to it. */
   live?: boolean;
-  /** Reframe the map to include origin + all stops whenever the stop set changes. */
+  /** Frame the selected stop and its route origin. */
   fitStops?: boolean;
+  /** Frame the visible stage network while no stop is selected. */
+  fitOverview?: boolean;
+  compactStageMarkers?: boolean;
   reverse?: boolean;
   routeOrigin?: MapPoint;
   showOriginMarker?: boolean;
@@ -87,6 +90,8 @@ export default function PickupMap({
   showLocation = true,
   live = true,
   fitStops = false,
+  fitOverview = false,
+  compactStageMarkers = false,
   reverse = false,
   routeOrigin,
   showOriginMarker = true,
@@ -386,33 +391,40 @@ export default function PickupMap({
         "mireli-map-marker mireli-map-marker--stop",
         selected ? "mireli-map-marker--selected" : "",
         onSelectStop ? "mireli-map-marker--interactive" : "",
+        compactStageMarkers ? "mireli-map-marker--stage" : "",
         onSelectStop && /^[A-Z]{3}$/.test(stop.id) ? "mireli-map-marker--airport" : "",
       ].filter(Boolean).join(" ");
       if (onSelectStop) {
         element.setAttribute("aria-label", stop.name);
         element.setAttribute("aria-pressed", String(selected));
+        if (compactStageMarkers) element.dataset.stageName = stop.name;
         element.textContent = /^[A-Z]{3}$/.test(stop.id) ? stop.id : "";
       }
     }
 
-  }, [stops, selectedStopId, mapReady, onSelectStop]);
+  }, [stops, selectedStopId, mapReady, onSelectStop, compactStageMarkers]);
 
   const focusLat = fitStops ? endpoint?.lat : undefined;
   const focusLng = fitStops ? endpoint?.lng : undefined;
+  const overviewStops = fitOverview && !endpoint ? stops : EMPTY_STOPS;
   const trackedCabId = cabs[0]?.id;
   useEffect(() => { fitCabRef.current = cabs[0]; }, [cabs]);
   useEffect(() => {
     const map = mapRef.current;
     const maplibregl = maplibreRef.current;
-    if (map && maplibregl && mapReadyRef.current && focusLat !== undefined && focusLng !== undefined) {
-      const bounds = new maplibregl.LngLatBounds();
-      if (showDrivingDirections) bounds.extend([routeAnchor.lng, routeAnchor.lat]);
+    if (!map || !maplibregl || !mapReadyRef.current) return;
+    const bounds = new maplibregl.LngLatBounds();
+    if (focusLat !== undefined && focusLng !== undefined) {
       bounds.extend([focusLng, focusLat]);
       const cab = fitCabRef.current;
-      if (cab?.id === trackedCabId && cab) bounds.extend([cab.lng, cab.lat]);
-      map.fitBounds(bounds, { padding: 48, maxZoom: 13, duration: 400 });
+      if (cab && cab.id === trackedCabId) bounds.extend([cab.lng, cab.lat]);
+    } else {
+      for (const stop of overviewStops) bounds.extend([stop.lng, stop.lat]);
     }
-  }, [focusLat, focusLng, mapReady, routeAnchor.lng, routeAnchor.lat, showDrivingDirections, trackedCabId]);
+    if (bounds.isEmpty()) return;
+    if (showDrivingDirections) bounds.extend([routeAnchor.lng, routeAnchor.lat]);
+    map.fitBounds(bounds, { padding: overviewStops.length ? 40 : 48, maxZoom: 13, duration: 400 });
+  }, [focusLat, focusLng, mapReady, overviewStops, routeAnchor.lng, routeAnchor.lat, showDrivingDirections, trackedCabId]);
 
   const routePoints = activePreview?.points;
   useEffect(() => {
