@@ -4,9 +4,11 @@ import Link from "next/link";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { LogOut, User, Wallet, CarFront } from "lucide-react";
-import { api, useMe, type Me } from "@/lib/client";
+import { CarFront, CircleUserRound, LogOut, Wallet } from "lucide-react";
+import { api, type Me } from "@/lib/client";
 import { cn } from "@/lib/utils";
+
+const accountActionClass = "inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border bg-card px-2.5 text-xs font-semibold text-primary transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
 
 /** Initials avatar for the signed-in passenger. */
 function initials(name: string | null | undefined): string {
@@ -64,18 +66,13 @@ export function ProfileChip({
           aria-haspopup="dialog"
           aria-expanded={open}
           className={cn(
-            "flex min-h-9 items-center gap-1.5 rounded-full border bg-card py-1 pl-1 pr-2.5 text-left transition-colors hover:border-primary/40",
+            accountActionClass,
             open && "border-primary/50",
           )}
           aria-label="Your account"
         >
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground">
-            {initials(name)}
-          </span>
-          <span className="hidden min-w-0 flex-col leading-tight sm:flex">
-            <span className="max-w-[120px] truncate text-[11px] font-semibold text-foreground">{name}</span>
-            <span className="max-w-[120px] truncate text-[9px] text-muted-foreground">{email}</span>
-          </span>
+          <CircleUserRound className="size-[18px]" aria-hidden="true" />
+          <span>Account</span>
         </button>
       )}
 
@@ -136,14 +133,12 @@ export function ProfileChip({
   );
 }
 
-/** Header sign-in link for guests (kept for parity with the old header). */
+/** Header sign-in link for guests. */
 export function SignInLink() {
   return (
-    <Link
-      href="/login"
-      className="rounded-lg px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-    >
-      Sign in
+    <Link href="/login" className={accountActionClass}>
+      <CircleUserRound className="size-[18px]" aria-hidden="true" />
+      <span>Sign in</span>
     </Link>
   );
 }
