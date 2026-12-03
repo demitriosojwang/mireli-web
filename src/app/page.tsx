@@ -200,6 +200,8 @@ export default function Home() {
   const [sgrPinPicking, setSgrPinPicking] = useState(false);
   const [sgrMapExpanded, setSgrMapExpanded] = useState(false);
   const rideMapPanel = useRef<HTMLDivElement>(null);
+  const planMapTrigger = useRef<HTMLButtonElement>(null);
+  const selectionMapTrigger = useRef<HTMLButtonElement>(null);
   const [charter, setCharter] = useState(false);
   const [vehicleChoice, setVehicleChoice] = useState<{ key: string; optionId: string; category: VehicleCategory } | null>(null);
   const [preferredTripId, setPreferredTripId] = useState<string | null>(null);
@@ -782,6 +784,7 @@ export default function Home() {
   const compactSgrBooking = !airportMode && bookingCatalogueView !== "closed";
   const visibleAirportMap = airportMode ? airportMap : null;
   const showMobileMap = sgrMapExpanded || sgrPinPicking;
+  const activeSgrMap = !airportMode && showMobileMap;
   const sgrPrivatePin = homePickup ? sgrAddress : null;
   const sgrStages = useMemo(() => [
     ...mapStops.map((point) => ({ ...point, mapped: true })),
@@ -793,6 +796,9 @@ export default function Home() {
     return sgrPrivatePin ? [...pins, sgrPrivatePin] : pins;
   }, [mapRouteId, mapStops, sgrPrivatePin]);
   const selectedSgrPin = sgrPrivatePin ?? sgrMapPins.find((stop) => stop.id === selectedPoint?.point.id);
+  const unmappedStageName = unmappedStops.find((stop) =>
+    stop.id === selectedPoint?.point.id && (!mapRouteId || stop.routeId === mapRouteId),
+  )?.name;
   const selectMapStage = useCallback((id: string) => {
     const stage = sgrStages.find((point) => point.id === id);
     if (!stage) return;
@@ -800,9 +806,18 @@ export default function Home() {
     setSgrMapExpanded(true);
   }, [selectSgrStop, sgrStages]);
 
-  function toggleSgrMap() {
-    flushSync(() => setSgrMapExpanded((expanded) => !expanded));
-    if (!showMobileMap) rideMapPanel.current?.scrollIntoView({ block: "start" });
+  function openSgrMap() {
+    flushSync(() => setSgrMapExpanded(true));
+    rideMapPanel.current?.scrollIntoView({ block: "start" });
+    rideMapPanel.current?.querySelector<HTMLElement>("[data-sgr-map-close]")?.focus({ preventScroll: true });
+  }
+
+  function closeSgrMap() {
+    flushSync(() => {
+      setSgrMapExpanded(false);
+      setSgrPinPicking(false);
+    });
+    (journeyStepDone ? selectionMapTrigger : planMapTrigger).current?.focus();
   }
 
   const rideMap = (
@@ -813,7 +828,8 @@ export default function Home() {
       cabCount={eligibleDriverCount ?? 0}
       fitStops={airportMode ? Boolean(visibleAirportMap?.selectedStopId) : Boolean(selectedSgrPin)}
       fitOverview={!airportMode}
-      compactStageMarkers={!airportMode}
+      stageLayout={!airportMode}
+      unmappedStageName={airportMode ? undefined : unmappedStageName}
       onSelectStop={airportMode ? visibleAirportMap?.onSelectStop : selectMapStage}
       routeOrigin={visibleAirportMap?.routeOrigin}
       cabs={visibleAirportMap?.cabs}
@@ -827,7 +843,7 @@ export default function Home() {
       detail={airportMode
         ? visibleAirportMap?.detail ?? "Search for an airport."
         : sgrPinPicking ? "Tap the map to pin your charter destination."
-        : selectedSgrPin?.name ?? "Tap a stage or browse the route below."}
+        : selectedSgrPin?.name ?? unmappedStageName ?? "Choose a stage"}
       heightClassName={airportMode
         ? "h-64 supports-[height:1svh]:h-[clamp(240px,42svh,420px)] lg:h-[min(62vh,540px)]"
         : "h-72 supports-[height:1svh]:h-[clamp(264px,43svh,400px)] lg:h-[min(62vh,540px)]"}
@@ -903,7 +919,7 @@ export default function Home() {
         )}
       </div>
 
-      <main data-sgr-vehicle-booking={showBookingAction || undefined} className="mx-auto w-full max-w-md flex-1 px-4 pt-4 pb-6 sm:max-w-2xl sm:px-6 lg:max-w-5xl">
+      <main data-sgr-vehicle-booking={showBookingAction || undefined} data-sgr-map-active={activeSgrMap || undefined} className="mx-auto w-full max-w-md flex-1 px-4 pt-4 pb-6 sm:max-w-2xl sm:px-6 lg:max-w-5xl">
         <div className="grid gap-y-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:items-start lg:gap-x-7">
         <div
           id="ride-map-panel"
@@ -920,6 +936,7 @@ export default function Home() {
               selectedStageId={selectedPoint?.point.id}
               onRouteChange={setSgrMapRouteId}
               onStageSelect={selectMapStage}
+              onClose={compactSgrBooking ? closeSgrMap : undefined}
             >
               {rideMap}
             </SgrMapCatalogue>
@@ -959,9 +976,10 @@ export default function Home() {
                     aria-expanded={showMobileMap}
                     className="min-h-11 px-2 text-primary lg:hidden"
                     disabled={sgrPinPicking}
-                    onClick={toggleSgrMap}
+                    ref={selectionMapTrigger}
+                    onClick={openSgrMap}
                   >
-                    {showMobileMap ? "Hide map" : "Map"}
+                    Map
                   </Button>
                   <Button type="button" size="sm" variant="ghost" className="min-h-11 px-2 text-primary" onClick={editJourney}>
                     Edit
@@ -1041,9 +1059,10 @@ export default function Home() {
                 aria-controls="ride-map-panel"
                 aria-expanded={showMobileMap}
                 className="min-h-11 shrink-0 px-2 text-primary lg:hidden"
-                onClick={toggleSgrMap}
+                ref={planMapTrigger}
+                onClick={openSgrMap}
               >
-                {showMobileMap ? "Hide map" : "Map"}
+                Map
               </Button>
             </div>
             {/* Pickup mode: now vs. schedule later */}
@@ -1616,7 +1635,7 @@ export default function Home() {
       </main>
 
       <SiteFooter />
-      {!showBookingAction && <InstallPrompt />}
+      {!showBookingAction && !activeSgrMap && <InstallPrompt />}
       {showBookingAction && !sheetOpen && !payFor && (
         <SgrBookingAction
           summary={selectedVehicle && farePreview

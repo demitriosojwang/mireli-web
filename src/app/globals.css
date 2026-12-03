@@ -276,20 +276,6 @@
     background: #162f4e;
     box-shadow: 0 0 0 1px #162f4e;
   }
-  .mireli-map-marker--stage:is(:hover, :focus-visible, .mireli-map-marker--selected)::after {
-    position: absolute;
-    left: 50%;
-    bottom: 100%;
-    padding: 4px 7px;
-    border-radius: 5px;
-    background: #162f4e;
-    color: white;
-    content: attr(data-stage-name);
-    font: 600 11px/1.3 var(--font-sans);
-    pointer-events: none;
-    transform: translateX(-50%);
-    white-space: nowrap;
-  }
   .mireli-map-marker--interactive:focus-visible {
     outline: 3px solid #102635;
     outline-offset: 3px;
@@ -326,6 +312,6 @@
     font-size: 16px;
   }
 }
-body:has([data-sgr-vehicle-booking]) [data-floating-feedback] {
+body:has([data-sgr-vehicle-booking], [data-sgr-map-active]) [data-floating-feedback] {
   display: none;
 }

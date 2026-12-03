@@ -3,6 +3,7 @@
 import { PASSENGER_TERMINUS } from "@/lib/passenger-terminus";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowUpRight, LocateFixed, MapPin } from "lucide-react";
 import { api } from "@/lib/client";
 import { MAP_STYLE_URL } from "@/lib/map-proxy";
 
@@ -49,7 +50,8 @@ type PickupMapProps = {
   fitStops?: boolean;
   /** Frame the visible stage network while no stop is selected. */
   fitOverview?: boolean;
-  compactStageMarkers?: boolean;
+  stageLayout?: boolean;
+  unmappedStageName?: string;
   reverse?: boolean;
   routeOrigin?: MapPoint;
   showOriginMarker?: boolean;
@@ -91,7 +93,8 @@ export default function PickupMap({
   live = true,
   fitStops = false,
   fitOverview = false,
-  compactStageMarkers = false,
+  stageLayout = false,
+  unmappedStageName,
   reverse = false,
   routeOrigin,
   showOriginMarker = true,
@@ -391,18 +394,21 @@ export default function PickupMap({
         "mireli-map-marker mireli-map-marker--stop",
         selected ? "mireli-map-marker--selected" : "",
         onSelectStop ? "mireli-map-marker--interactive" : "",
-        compactStageMarkers ? "mireli-map-marker--stage" : "",
+        stageLayout ? "mireli-map-marker--stage" : "",
         onSelectStop && /^[A-Z]{3}$/.test(stop.id) ? "mireli-map-marker--airport" : "",
       ].filter(Boolean).join(" ");
       if (onSelectStop) {
         element.setAttribute("aria-label", stop.name);
         element.setAttribute("aria-pressed", String(selected));
-        if (compactStageMarkers) element.dataset.stageName = stop.name;
+        if (stageLayout) {
+          element.dataset.stageName = stop.name;
+          element.title = stop.name;
+        }
         element.textContent = /^[A-Z]{3}$/.test(stop.id) ? stop.id : "";
       }
     }
 
-  }, [stops, selectedStopId, mapReady, onSelectStop, compactStageMarkers]);
+  }, [stops, selectedStopId, mapReady, onSelectStop, stageLayout]);
 
   const focusLat = fitStops ? endpoint?.lat : undefined;
   const focusLng = fitStops ? endpoint?.lng : undefined;
@@ -489,9 +495,16 @@ export default function PickupMap({
     destination: `${end.lat},${end.lng}`,
   }) : null;
   const stopLabel = live && stops.length > 0 ? `${stops.length} approved stop${stops.length > 1 ? "s" : ""} · ${detail}` : detail;
+  const locationFeedback =
+    locationState === "denied" ? "Allow location in your browser settings, then retry." :
+    locationState === "unavailable" ? "Could not get your location. You can still choose a stop." :
+    locationState === "found" ? (mapState === "ready" ? "Your location is on the map." : "Location found.") : "";
+  const locationAction = locationState === "locating" ? "Finding location…" : locationState === "idle" ? "Use my location" : "Retry location";
+  const routeStatus = activePreview?.error ?? (routePoints ? `${activePreview?.km} km · About ${activePreview?.minutes} min` : "");
+  const mapsHref = directions ? `https://www.google.com/maps/dir/?${directions}` : undefined;
 
   return (
-    <section id="passenger-ride-map" className="scroll-mt-24 overflow-hidden rounded-2xl border bg-card" aria-label={caption}>
+    <section id="passenger-ride-map" className={stageLayout ? "bg-card" : "scroll-mt-24 overflow-hidden rounded-2xl border bg-card"} aria-label={caption}>
       <div className="relative bg-muted">
         <div
           ref={containerRef}
@@ -499,6 +512,18 @@ export default function PickupMap({
           role={onSelectStop ? "region" : "img"}
           aria-label={`${caption}. ${stopLabel}.`}
         />
+        {stageLayout && showLocation && locationState !== "found" && (
+          <button
+            type="button"
+            title={locationAction}
+            aria-label={locationAction}
+            onClick={requestLocation}
+            disabled={locationState === "locating"}
+            className="absolute left-2.5 top-2.5 grid size-11 place-items-center rounded-lg border bg-card text-primary shadow-sm focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60"
+          >
+            <LocateFixed className="size-5" aria-hidden />
+          </button>
+        )}
         {mapState !== "ready" && (
           <div className="pointer-events-none absolute inset-0 grid place-items-center px-4 text-center">
             <div className="rounded-xl bg-card/95 px-4 py-3 shadow-sm">
@@ -514,19 +539,51 @@ export default function PickupMap({
           </div>
         )}
       </div>
+      {stageLayout ? (
+        <div className="space-y-2 border-t px-3 py-3 sm:px-4">
+          {onPickCoordinate ? (
+            <p className="text-sm text-muted-foreground">{detail}</p>
+          ) : endpoint || unmappedStageName ? (
+            <>
+              <p className="flex items-start gap-2 text-sm font-semibold">
+                <MapPin className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
+                <span className="min-w-0 wrap-break-word">{endpoint?.name ?? unmappedStageName}</span>
+              </p>
+              {mapsHref ? (
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  {routePoints?.length ? (
+                    <p role="status" className="text-sm font-medium tabular-nums text-muted-foreground">{routeStatus}</p>
+                  ) : (
+                    <button type="button" onClick={previewRoute} disabled={mapState !== "ready" || pendingRoute === routeKey}
+                      className="min-h-11 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-55">
+                      {pendingRoute === routeKey ? "Finding route…" : "Preview driving route"}
+                    </button>
+                  )}
+                  <a href={mapsHref} target="_blank" rel="noreferrer" aria-label="Open in Maps (Google Maps)"
+                    className="inline-flex min-h-11 items-center gap-1 px-1 text-xs font-semibold text-primary underline underline-offset-4">
+                    Open in Maps <ArrowUpRight className="size-3.5" aria-hidden />
+                  </a>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">Map pin pending verification.</p>
+              )}
+              {activePreview?.error && <p role="status" className="text-xs text-muted-foreground">{activePreview.error}</p>}
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">Choose a stage to preview a driving route.</p>
+          )}
+          {locationFeedback && <p role="status" className="text-xs text-muted-foreground">{locationFeedback}</p>}
+        </div>
+      ) : <>
       <div className="flex items-center justify-between gap-3 px-3.5 py-3">
         <div className="min-w-0">
           <p className="text-sm font-semibold">{caption}</p>
           <p className="text-xs text-muted-foreground">{stopLabel}</p>
-          <p role="status" className="text-xs text-muted-foreground">
-            {locationState === "denied" && "Allow location in your browser settings, then retry."}
-            {locationState === "unavailable" && "Could not get your location. You can still choose a stop."}
-            {locationState === "found" && (mapState === "ready" ? "Your location is on the map." : "Location found.")}
-          </p>
+          <p role="status" className="text-xs text-muted-foreground">{locationFeedback}</p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {directions && (
-            <a href={`https://www.google.com/maps/dir/?${directions}`} target="_blank" rel="noreferrer"
+          {mapsHref && (
+            <a href={mapsHref} target="_blank" rel="noreferrer"
               className="inline-flex min-h-11 items-center rounded-full px-2.5 text-xs font-semibold text-primary underline underline-offset-4">
               Directions
             </a>
@@ -538,7 +595,7 @@ export default function PickupMap({
               disabled={locationState === "locating"}
               className="min-h-11 rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground transition-colors hover:text-foreground"
             >
-              {locationState === "locating" ? "Finding location…" : locationState === "idle" ? "Use my location" : "Retry location"}
+              {locationAction}
             </button>
           )}
           {live && <span className="rounded-full bg-secondary px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-secondary-foreground">
@@ -550,17 +607,16 @@ export default function PickupMap({
           </span>}
         </div>
       </div>
-      {directions && (
+      {mapsHref && (
         <div className="flex flex-wrap items-center gap-x-3 border-t px-3.5 py-1">
           <button type="button" onClick={previewRoute} disabled={mapState !== "ready" || pendingRoute === routeKey}
             className="min-h-11 text-sm font-semibold text-primary underline underline-offset-4 disabled:opacity-50">
             {pendingRoute === routeKey ? "Finding driving route…" : "Preview driving route"}
           </button>
-          <p role="status" className="text-xs text-muted-foreground">
-            {activePreview?.error ?? (activePreview?.points ? `${activePreview.km} km · About ${activePreview.minutes} min` : "")}
-          </p>
+          <p role="status" className="text-xs text-muted-foreground">{routeStatus}</p>
         </div>
       )}
+      </>}
     </section>
   );
 }
