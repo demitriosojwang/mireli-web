@@ -371,7 +371,9 @@ export default function PickupMap({
     for (const stop of stops) {
       const selected = stop.id === selectedStopId;
       let marker = existing.get(stop.id);
-      if (!marker) {
+      const interactive = !!onSelectStop;
+      if (!marker || (marker.getElement() instanceof HTMLButtonElement) !== interactive) {
+        marker?.remove();
         const element = onSelectStop ? document.createElement("button") : document.createElement("div");
         marker = new maplibregl.Marker({ element }).setLngLat([stop.lng, stop.lat]);
         if (element instanceof HTMLButtonElement && onSelectStop) {
@@ -390,13 +392,15 @@ export default function PickupMap({
       }
       marker.setLngLat([stop.lng, stop.lat]);
       const element = marker.getElement();
-      element.className = [
-        "mireli-map-marker mireli-map-marker--stop",
-        selected ? `mireli-map-marker--selected mireli-map-marker--${reverse ? "pickup" : "dropoff"}` : "",
-        onSelectStop ? "mireli-map-marker--interactive" : "",
-        stageLayout ? "mireli-map-marker--stage" : "",
-        onSelectStop && /^[A-Z]{3}$/.test(stop.id) ? "mireli-map-marker--airport" : "",
-      ].filter(Boolean).join(" ");
+      // MapLibre owns the positioning and anchor classes on this element.
+      const airport = interactive && /^[A-Z]{3}$/.test(stop.id);
+      element.classList.add("mireli-map-marker", "mireli-map-marker--stop");
+      element.classList.toggle("mireli-map-marker--selected", selected);
+      element.classList.toggle("mireli-map-marker--pickup", selected && reverse);
+      element.classList.toggle("mireli-map-marker--dropoff", selected && !reverse);
+      element.classList.toggle("mireli-map-marker--interactive", interactive);
+      element.classList.toggle("mireli-map-marker--stage", stageLayout);
+      element.classList.toggle("mireli-map-marker--airport", airport);
       const role = showEndpointLabels && selected ? reverse ? "Pickup" : "Drop-off" : "";
       if (role) element.dataset.endpointLabel = role;
       else delete element.dataset.endpointLabel;
@@ -407,7 +411,7 @@ export default function PickupMap({
           element.dataset.stageName = stop.name;
           element.title = stop.name;
         }
-        element.textContent = /^[A-Z]{3}$/.test(stop.id) ? stop.id : "";
+        element.textContent = airport ? stop.id : "";
       }
     }
 

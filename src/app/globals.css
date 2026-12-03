@@ -240,9 +240,10 @@
     cursor: pointer;
   }
   .mireli-map-marker--airport {
-    width: 44px;
-    height: 44px;
-    font-size: .6875rem;
+    width: 2rem;
+    height: 1.5rem;
+    border-radius: .4rem;
+    font-size: .625rem;
     font-weight: 700;
   }
   .mireli-map-marker--interactive.mireli-map-marker--selected {

@@ -788,6 +788,10 @@ export default function Home() {
     return sgrPrivatePin ? [...pins, sgrPrivatePin] : pins;
   }, [mapRouteId, mapStops, selectedStageId, sgrPrivatePin]);
   const selectedSgrPin = sgrPrivatePin ?? sgrMapPins.find((stop) => stop.id === selectedStageId);
+  const sgrFocusedPins = useMemo(() => {
+    const browsingOtherRoutes = selectedPoint && mapRouteId !== selectedPoint.route.id;
+    return selectedSgrPin && !browsingOtherRoutes ? [selectedSgrPin] : sgrMapPins;
+  }, [selectedSgrPin, mapRouteId, selectedPoint, sgrMapPins]);
   const unmappedStageName = unmappedStops.find((stop) =>
     stop.id === selectedStageId,
   )?.name;
@@ -809,7 +813,7 @@ export default function Home() {
 
   const rideMap = (
     <PickupMap
-      stops={airportMode ? visibleAirportMap?.stops : sgrMapPins}
+      stops={airportMode ? visibleAirportMap?.stops : sgrFocusedPins}
       selectedStopId={airportMode ? visibleAirportMap?.selectedStopId : selectedSgrPin?.id}
       autoRoute={isAuthed}
       plannedRouteOnly={!!airportJourney?.status}
