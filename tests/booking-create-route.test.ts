@@ -318,7 +318,7 @@ describe("booking creation with no driver supply", () => {
     expect(mocks.allocateBooking).not.toHaveBeenCalled();
   });
 
-  it("keeps off-stage quotes disabled until the route is allowlisted", async () => {
+  it("fails closed when the production off-stage quote service is unavailable", async () => {
     const response = await POST(request(validBookingBody({
       homePickup: true,
       homeAddress: "12 Green Street, Nyali",

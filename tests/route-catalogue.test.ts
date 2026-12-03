@@ -1,16 +1,16 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
-const query = vi.hoisted(() => ({pointCount: vi.fn(), routeFindMany: vi.fn(), offstageQuoteRouteIds: vi.fn(), hasCompleteOffstageStageLocations: vi.fn()}));
+const query = vi.hoisted(() => ({pointCount: vi.fn(), routeFindMany: vi.fn(), offstageServiceEnabled: vi.fn(), hasCompleteOffstageStageLocations: vi.fn()}));
 vi.mock("@/lib/db", () => ({db: {
   routeStage: {count: query.pointCount},
   route: {findMany: query.routeFindMany},
 }}));
 vi.mock("@/lib/offstage-quote", () => ({
-  getEnabledOffstageQuoteRouteIds: query.offstageQuoteRouteIds,
+  isOffstageQuoteServiceEnabled: query.offstageServiceEnabled,
   hasCompleteOffstageStageLocations: query.hasCompleteOffstageStageLocations,
 }));
 import {GET} from "@/app/api/routes/route";
 beforeEach(() => {
-  query.offstageQuoteRouteIds.mockReturnValue([]);
+  query.offstageServiceEnabled.mockReturnValue(false);
   query.hasCompleteOffstageStageLocations.mockReturnValue(true);
   query.routeFindMany.mockResolvedValue([]);
 });
@@ -39,9 +39,9 @@ describe("public stop-discovery bootstrap", () => {
     expect(result).toEqual({pointCount: 9, offstageQuoteRouteIds: []});
   });
 
-  it("reports only the server-approved off-stage route allowlist", async () => {
+  it("reports active routes whose published stages have complete in-area locations", async () => {
     query.pointCount.mockResolvedValue(9);
-    query.offstageQuoteRouteIds.mockReturnValue(["route-verified", "route-unreviewed"]);
+    query.offstageServiceEnabled.mockReturnValue(true);
     query.routeFindMany.mockResolvedValue([
       {id: "route-verified", stages: [{name: "Nyali Centre", order: 1, lat: -4.02, lng: 39.71, fare: 400}]},
       {id: "route-unreviewed", stages: [{name: "Mtwapa", order: 1, lat: 0, lng: 0, fare: 400}]},
@@ -53,7 +53,7 @@ describe("public stop-discovery bootstrap", () => {
 
     expect(await response.json()).toEqual({pointCount: 9, offstageQuoteRouteIds: ["route-verified"]});
     expect(query.routeFindMany).toHaveBeenCalledWith({
-      where: {id: {in: ["route-verified", "route-unreviewed"]}, active: true},
+      where: {active: true},
       select: {id: true, stages: {where: {order: {gt: 0}}, select: {name: true, order: true, lat: true, lng: true, fare: true}}},
     });
   });

@@ -65,9 +65,18 @@ function VehicleRow({ choice, selected, onSelect, estimate }: {
       </span>
       {available && (
         <span className="whitespace-nowrap text-right">
-          {choice.from && <span className="block text-xs text-muted-foreground">From</span>}
-          <span className="block text-base font-bold leading-tight tabular-nums sm:text-lg">{ksh(choice.fare)}</span>
-          <span className="block text-xs text-muted-foreground">{estimate ? "stage fare / " : "per "}{choice.unit}</span>
+          {!estimate && choice.from && <span className="block text-xs text-muted-foreground">From</span>}
+          {estimate ? (
+            <>
+              <span className="block text-sm font-semibold leading-tight">Address quote</span>
+              <span className="block text-xs text-muted-foreground">shown before payment</span>
+            </>
+          ) : (
+            <>
+              <span className="block text-base font-bold leading-tight tabular-nums sm:text-lg">{ksh(choice.fare)}</span>
+              <span className="block text-xs text-muted-foreground">per {choice.unit}</span>
+            </>
+          )}
         </span>
       )}
     </button>

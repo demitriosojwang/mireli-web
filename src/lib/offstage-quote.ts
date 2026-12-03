@@ -19,19 +19,14 @@ export class OffstageQuoteError extends Error {
   }
 }
 
-/** Shared off-stage service stays hidden outside strict production and until the owner approves exact routes. */
-export function getEnabledOffstageQuoteRouteIds(): string[] {
-  if (process.env.NODE_ENV !== "production" || process.env.MIRELI_DEMO_MODE !== "false" ||
-      process.env.AWS_REGION !== LOCATION_REGION || isLocalDemoEnabled()) return [];
-
-  return [...new Set((process.env.MIRELI_OFFSTAGE_VERIFIED_ROUTE_IDS ?? "")
-    .split(",")
-    .map((id) => id.trim())
-    .filter((id) => id.length > 0 && id.length <= 100))].slice(0, 100);
+/** Off-stage quotes are available only in strict production with the regional Location services. */
+export function isOffstageQuoteServiceEnabled(): boolean {
+  return process.env.NODE_ENV === "production" && process.env.MIRELI_DEMO_MODE === "false" &&
+    process.env.AWS_REGION === LOCATION_REGION && !isLocalDemoEnabled();
 }
 
 export function isOffstageQuoteRouteEnabled(routeId: string): boolean {
-  return getEnabledOffstageQuoteRouteIds().includes(routeId);
+  return routeId.trim().length > 0 && isOffstageQuoteServiceEnabled();
 }
 
 export function findNearestOffstageStage(stages: OffstageStage[], location: { latitude: number; longitude: number }): OffstageStage {
