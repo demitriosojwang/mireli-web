@@ -43,16 +43,20 @@ interface PaySheetProps {
     driver?: DriverContact | null; // phone present only when already settled
   };
   onPaid: () => void;
+  paymentEndpoint?: string;
+  allowPaybill?: boolean;
+  serviceLabel?: string;
+  paymentCompleteDescription?: string;
 }
 
 type PayMethod = "stk" | "paybill";
 type PayStep = "phone" | "stk" | "paybill" | "verifying" | "done";
 
-export function PaySheet({ open, onClose, booking, onPaid }: PaySheetProps) {
-  return open ? <PaySheetContent key={booking.id} open={open} onClose={onClose} booking={booking} onPaid={onPaid} /> : null;
+export function PaySheet({ open, onClose, booking, onPaid, ...options }: PaySheetProps) {
+  return open ? <PaySheetContent key={booking.id} open={open} onClose={onClose} booking={booking} onPaid={onPaid} {...options} /> : null;
 }
 
-function PaySheetContent({ open, onClose, booking, onPaid }: PaySheetProps) {
+function PaySheetContent({ open, onClose, booking, onPaid, paymentEndpoint, allowPaybill = true, serviceLabel = "ride", paymentCompleteDescription }: PaySheetProps) {
   const [method, setMethod] = useState<PayMethod>("stk");
   const [paybill, setPaybill] = useState<string | null>(null);
   const [paymentOptionsStatus, setPaymentOptionsStatus] = useState<"loading" | "ready" | "unavailable">("loading");
@@ -107,7 +111,7 @@ function PaySheetContent({ open, onClose, booking, onPaid }: PaySheetProps) {
     setBusy(true);
     setError(null);
     try {
-      const result = await api<{ paymentPending?: boolean; message?: string; phone?: string }>(`/api/bookings/${booking.id}`, {
+      const result = await api<{ paymentPending?: boolean; message?: string; phone?: string }>(paymentEndpoint ?? `/api/bookings/${booking.id}`, {
         body: { action: "pay", phone },
       });
       setPaymentPending(Boolean(result.paymentPending));
@@ -129,7 +133,7 @@ function PaySheetContent({ open, onClose, booking, onPaid }: PaySheetProps) {
     setStep("verifying");
     try {
       const res = await api<{ receipt: string; amount: number; driver?: DriverContact | null }>(
-        `/api/bookings/${booking.id}`,
+        paymentEndpoint ?? `/api/bookings/${booking.id}`,
         { body: { action: "verify" } },
       );
       // Atomic in practice: receipt is committed before step flips to "done",
@@ -149,7 +153,7 @@ function PaySheetContent({ open, onClose, booking, onPaid }: PaySheetProps) {
   return (
     <Sheet open={open} onOpenChange={(v) => !v && onClose()}>
       <SheetContent side="bottom" className="max-h-[92vh] overflow-y-auto">
-        {step !== "verifying" && step !== "done" && !paymentPending && paybill && (
+        {allowPaybill && step !== "verifying" && step !== "done" && !paymentPending && paybill && (
           <div className="px-4 pt-1">
             <div className="grid grid-cols-2 gap-1 rounded-xl bg-secondary/60 p-1">
               <button
@@ -225,8 +229,8 @@ function PaySheetContent({ open, onClose, booking, onPaid }: PaySheetProps) {
                 <Phone className="h-5 w-5 text-primary" /> Pay with M-Pesa
               </SheetTitle>
               <SheetDescription id="pay-desc">
-                {booking.code} · {ksh(booking.cashDue)} via Lipa na M-Pesa (STK push). Your money is
-                held by the platform until your ride is delivered.
+                {booking.code} · {ksh(booking.cashDue)} via Lipa na M-Pesa (STK push). Your payment is
+                held by the platform until your {serviceLabel} is complete.
               </SheetDescription>
             </SheetHeader>
             <div className="space-y-4 px-4 pb-4">
@@ -353,8 +357,7 @@ function PaySheetContent({ open, onClose, booking, onPaid }: PaySheetProps) {
                 <span className="mireli-confirm-pulse inline-flex"><ShieldCheck className="h-5 w-5" /></span> Payment received
               </SheetTitle>
               <SheetDescription id="pay-desc">
-                Your seat is confirmed. Mireli settles the driver after the trip; you do not pay
-                them directly.
+                {paymentCompleteDescription || `Your ${serviceLabel} is confirmed. Mireli settles the driver after the service is complete; you do not pay them directly.`}
               </SheetDescription>
             </SheetHeader>
             <div className="px-4 pb-6">

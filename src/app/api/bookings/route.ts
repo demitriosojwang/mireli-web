@@ -10,7 +10,7 @@ import { nairobiDate, nairobiDayRange } from "@/lib/nairobi-time";
 import { isBookingReadyForPayment } from "@/lib/booking-payment-eligibility";
 import { attemptBookingTicketEmail } from "@/lib/booking-ticket-email";
 import { calculateCharterFare, calculateCharterPlatformShare, calculateStageCharterDriverFare } from "@/lib/charter-pricing";
-import { calculateCharterVat, calculateIncludedVat } from "@/lib/charter-vat";
+import { calculateCharterVat } from "@/lib/charter-vat";
 import { calculateBookingFeeAmount, calculateSharedFare, calculateSharedOffstageFare } from "@/lib/pricing";
 import { isOffstageQuoteRouteEnabled, OffstageQuoteError, quoteOffstageAddress } from "@/lib/offstage-quote";
 import { getApprovedStageFare } from "@/lib/fare-catalogue";
@@ -338,7 +338,7 @@ export async function POST(req: NextRequest) {
   let fare = 0;
   let platformFeeAmount = 0;
   let homeSurcharge = 0;
-  let offstageQuote: { distanceMeters: number; surchargePerSeat: number } | null = null;
+  let offstageQuote: { distanceMeters: number; surchargePerSeat: number; vatMinor: number } | null = null;
   if (homePickup && !isCharter) {
     try {
       if (await checkOffstageQuoteRateLimit(session.id) === "limited") {
@@ -369,7 +369,7 @@ export async function POST(req: NextRequest) {
       fare = calculateSharedFare(nearestStageFare, selectedTrip.capacity, tripSeats);
       platformFeeAmount = quoteFare.platformFeeAmount;
       homeSurcharge = quoteFare.totalSurcharge;
-      offstageQuote = { distanceMeters: quote.distanceMeters, surchargePerSeat: quoteFare.surchargePerSeat };
+      offstageQuote = { distanceMeters: quote.distanceMeters, surchargePerSeat: quoteFare.surchargePerSeat, vatMinor: quoteFare.vatMinor };
     } catch (error) {
       if (error instanceof OffstageQuoteError) {
         const response = error.code === "OFFSTAGE_NOT_ENABLED"
@@ -422,11 +422,13 @@ export async function POST(req: NextRequest) {
   // Charter VAT: the client incurs the 16% VAT on top of the charter fare.
   // It is recorded separately and never enters the driver's settlement base.
   let vatAmount = 0;
-  const vatInclusive = (usesPerRideSchedule && !isCharter) || approvedStageCharter;
+  let vatMinor = 0;
+  const vatInclusive = (usesPerRideSchedule && !isCharter) || approvedStageCharter || (!!offstageQuote && !isCharter);
   if (vatInclusive) {
-    // For an approved-stage charter, VAT is withheld from the driver's stage
-    // fare only; Mi-Reli's per-seat fee is outside the VAT base.
-    vatAmount = calculateIncludedVat(approvedStageCharter ? fare : fare + homeSurcharge);
+    // Schedule fares already include VAT. Store the exact 16% withheld from
+    // the full passenger total in minor units for accurate driver settlement.
+    vatMinor = offstageQuote?.vatMinor ?? total * 16;
+    vatAmount = Math.round(vatMinor / 100);
   }
   if (isCharter) {
     if (!approvedStageCharter) {
@@ -438,6 +440,7 @@ export async function POST(req: NextRequest) {
       }
       vatAmount = calculateCharterVat(fare + homeSurcharge);
       total = fare + homeSurcharge + vatAmount;
+      vatMinor = vatAmount * 100;
     }
   }
 
@@ -520,6 +523,7 @@ export async function POST(req: NextRequest) {
       // creating the draft; allocation is pinned to that same trip.
       fareAmount: total,
       vatAmount,
+      vatMinor,
       platformFeeAmount,
       homeSurcharge,
       creditApplied: 0,
@@ -604,6 +608,7 @@ export async function POST(req: NextRequest) {
       bookingId: booking.id,
       totalAmount: total,
       vatAmount,
+      vatMinor,
       cashAmount: 0,
       creditApplied,
       homeSurchargeAmount: homeSurcharge,

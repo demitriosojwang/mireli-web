@@ -22,6 +22,7 @@ export const ACCOUNT_CODES = [
   "driver_available",
   "driver_reserved",
   "refund_liability",
+  "vat_payable",
   "mireli_commission_revenue",
   "mireli_platform_fees_revenue",
   "mireli_payout_fees_revenue",
@@ -42,6 +43,7 @@ export const ACCOUNT_TYPE: Record<AccountCode, "asset" | "liability" | "revenue"
   driver_available: "liability",
   driver_reserved: "liability",
   refund_liability: "liability",
+  vat_payable: "liability",
   mireli_commission_revenue: "revenue",
   mireli_platform_fees_revenue: "revenue",
   mireli_payout_fees_revenue: "revenue",
@@ -80,6 +82,7 @@ export type JournalParams = {
   actorRole: "passenger" | "admin" | "system" | "driver" | "compliance" | "finance";
   occurredAt?: Date;
   bookingId?: string | null;
+  airportTransferId?: string | null;
   tripId?: string | null;
   withdrawalId?: string | null;
   settlementId?: string | null;
@@ -134,6 +137,7 @@ export async function postJournal(tx: Client, params: JournalParams): Promise<Jo
         actorId: params.actorId,
         actorRole: params.actorRole,
         bookingId: params.bookingId ?? null,
+        airportTransferId: params.airportTransferId ?? null,
         tripId: params.tripId ?? null,
         withdrawalId: params.withdrawalId ?? null,
         settlementId: params.settlementId ?? null,

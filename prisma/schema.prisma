@@ -72,6 +72,11 @@ model AirportTransfer {
   contactPhone    String
   pickupAt        DateTime
   passengers      Int
+  vehicleCapacity Int      @default(4)
+  distanceMeters  Int      @default(0)
+  fareAmount      Int      @default(0)
+  serviceFeeAmount Int     @default(250)
+  vatMinor        Int      @default(0)
   flight          String?
   luggage         String?
   addressLat      Float?
@@ -85,8 +90,16 @@ model AirportTransfer {
   driverSeenAt    DateTime?
   etaSeconds      Int?
   status          String    @default("requested")
+  cancelledAt     DateTime?
+  completedAt     DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
+  ledgerEntry     LedgerEntry?
+  mpesaTransactions MpesaTransaction[]
+  refunds         RefundRecord[]
+  earningsAllocation EarningsAllocation?
+  journalEntries  JournalEntry[]
+  credits         Credit[]
   @@unique([passengerId, requestKey])
   @@index([status, pickupAt])
   @@index([driverId, status, pickupAt])
@@ -251,7 +264,8 @@ model Booking {
   isCharter     Boolean   @default(false)
   charterPricingMode String? // null for legacy rows; stage | address_premium for new charters
   fareAmount    Int // total charged: shared fare+surcharge+fee; stage charter driver fare+per-seat fee; premium address charter fare+VAT
-  vatAmount     Int @default(0) // withheld from driver fares on stage charters; added on top for premium address charters
+  vatAmount     Int @default(0) // whole-KSh compatibility value for VAT
+  vatMinor      Int @default(0) // exact VAT held, in KSh minor units
   platformFeeAmount Int @default(0) // shared: per booked seat; stage charter: per cab seat; premium address charter: one fee inside platform share
   homeSurcharge Int // total home surcharge for this booking
   creditApplied Int // portion covered by travel credit (never cash)
@@ -307,11 +321,14 @@ model BookingTicketEmailDelivery {
 // One row per booking's payment. Every shilling sits in exactly one bucket.
 model LedgerEntry {
   id                  String   @id @default(cuid())
-  bookingId           String   @unique
-  booking             Booking  @relation(fields: [bookingId], references: [id])
+  bookingId           String?  @unique
+  booking             Booking? @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  airportTransferId   String?  @unique
+  airportTransfer     AirportTransfer? @relation(fields: [airportTransferId], references: [id], onDelete: Restrict)
   tripId              String?
   totalAmount         Int // full fare value (cash + credit portions)
-  vatAmount           Int @default(0) // charter VAT collected on top; remitted, never driver or platform fare income
+  vatAmount           Int @default(0) // whole-KSh compatibility value for VAT
+  vatMinor            Int @default(0) // exact VAT held, in KSh minor units
   cashAmount          Int // actually collected via STK push
   creditApplied       Int // portion paid with travel credit
   homeSurchargeAmount Int // tracked separately — passes to driver in full
@@ -328,8 +345,10 @@ model RefundRecord {
   id                 String   @id @default(cuid())
   ledgerEntryId      String
   ledgerEntry        LedgerEntry @relation(fields: [ledgerEntryId], references: [id])
-  bookingId          String
-  booking            Booking  @relation(fields: [bookingId], references: [id])
+  bookingId          String?
+  booking            Booking? @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  airportTransferId  String?
+  airportTransfer    AirportTransfer? @relation(fields: [airportTransferId], references: [id], onDelete: Restrict)
   amount             Int // cash returned to passenger
   creditRestored     Int      @default(0) // credit portion restored as travel credit (info)
   commissionReversed Int      @default(0) // charter platform share (commission plus embedded fee) reversed
@@ -343,6 +362,7 @@ model RefundRecord {
   initiatedAt        DateTime @default(now())
   completedAt        DateTime?
   attempts           RefundAttempt[]
+  @@index([airportTransferId, status])
 }
 
 // Every provider refund is correlated to a private callback capability before
@@ -545,6 +565,8 @@ model Credit {
   passengerId       String
   passenger         Passenger @relation(fields: [passengerId], references: [id])
   sourceBookingId   String?
+  sourceAirportTransferId String?
+  sourceAirportTransfer AirportTransfer? @relation(fields: [sourceAirportTransferId], references: [id], onDelete: Restrict)
   amount            Int // remaining redeemable amount
   initialAmount     Int
   status            String    @default("active") // active | redeemed | expired
@@ -553,13 +575,16 @@ model Credit {
   expiresAt         DateTime
   redeemedAt        DateTime?
   redeemedBookingId String?
+  @@index([sourceAirportTransferId])
 }
 
 // Simulated Daraja STK-push collection attempts (Transaction Status sweep target)
 model MpesaTransaction {
   id                String    @id @default(cuid())
-  bookingId         String
-  booking           Booking   @relation(fields: [bookingId], references: [id])
+  bookingId         String?
+  booking           Booking?  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  airportTransferId String?
+  airportTransfer   AirportTransfer? @relation(fields: [airportTransferId], references: [id], onDelete: Restrict)
   phone             String
   amount            Int
   checkoutRequestId String    @unique
@@ -570,6 +595,7 @@ model MpesaTransaction {
   resultDesc        String?
   createdAt         DateTime  @default(now())
   confirmedAt       DateTime?
+  @@index([airportTransferId, status])
 }
 
 // ─── Platform configuration & ops state ─────────────────────────────────────
@@ -687,6 +713,8 @@ model JournalEntry {
   actorId      String
   actorRole    String
   bookingId    String?
+  airportTransferId String?
+  airportTransfer AirportTransfer? @relation(fields: [airportTransferId], references: [id], onDelete: SetNull)
   tripId       String?
   withdrawalId String?
   settlementId String?
@@ -728,14 +756,17 @@ model DriverWallet {
 // fare, the commission actually applied, and the driver's net earning.
 model EarningsAllocation {
   id                 String    @id @default(cuid())
-  tripId             String
-  bookingId          String    @unique
+  tripId             String?
+  bookingId          String?   @unique
+  airportTransferId  String?   @unique
+  airportTransfer    AirportTransfer? @relation(fields: [airportTransferId], references: [id], onDelete: Restrict)
   driverId           String
   driver             Driver    @relation(fields: [driverId], references: [id], onDelete: Restrict)
   fareMinor          Int
   surchargeMinor     Int       @default(0)
   platformFeeMinor   Int       @default(0)
   commissionMinor    Int       @default(0)
+  vatMinor           Int       @default(0)
   netMinor           Int
   commissionPolicyId String?
   commissionRateBps  Int       @default(0)

@@ -26,7 +26,7 @@ type Client = Prisma.TransactionClient;
 /** Record the cash and credit that paid for a booking. */
 export async function postCollection(
   tx: Client,
-  entry: { id: string; bookingId: string; tripId?: string | null; totalAmount: number; cashAmount: number; creditApplied: number },
+  entry: { id: string; bookingId?: string | null; airportTransferId?: string | null; tripId?: string | null; vatMinor?: number; totalAmount: number; cashAmount: number; creditApplied: number },
 ): Promise<void> {
   const totalMinor = kesToMinor(entry.totalAmount);
   const cashMinor = kesToMinor(entry.cashAmount);
@@ -38,10 +38,13 @@ export async function postCollection(
   await postJournal(tx, {
     sourceKey: `collection:${entry.id}`,
     kind: "collection",
-    description: `Passenger payment collected for booking ${entry.bookingId}`,
+    description: entry.bookingId
+      ? `Passenger payment collected for booking ${entry.bookingId}`
+      : `Passenger payment collected for airport transfer ${entry.airportTransferId}`,
     actorId: "system",
     actorRole: "system",
     bookingId: entry.bookingId,
+    airportTransferId: entry.airportTransferId,
     tripId: entry.tripId ?? null,
     postings: [
       ...(cashMinor > 0
@@ -61,26 +64,32 @@ export async function postCollection(
 export async function creditTripEarnings(
   tx: Client,
   params: {
-    tripId: string;
-    bookingId: string;
+    tripId?: string;
+    bookingId?: string;
     driverId: string;
     fareMinor: number;
     surchargeMinor: number;
     platformFeeMinor: number;
     commissionMinor: number;
+    vatMinor?: number;
     netMinor: number;
+    airportTransferId?: string;
   },
 ): Promise<{ posted: boolean; duplicate: boolean; journalReference?: string }> {
-  if (params.fareMinor !== params.platformFeeMinor + params.commissionMinor + params.netMinor) {
+  const vatMinor = params.vatMinor ?? 0;
+  if (params.fareMinor !== params.platformFeeMinor + params.commissionMinor + params.netMinor + vatMinor) {
     throw new DriverError(409, "INVALID_LEDGER", "The earnings allocation does not add back to the fare.");
   }
   const journal = await postJournal(tx, {
-    sourceKey: `earnings:${params.bookingId}`,
+    sourceKey: `earnings:${params.bookingId ?? `airport:${params.airportTransferId}`}`,
     kind: "earnings",
-    description: `Trip earnings for booking ${params.bookingId}`,
+    description: params.bookingId
+      ? `Trip earnings for booking ${params.bookingId}`
+      : `Airport transfer earnings ${params.airportTransferId}`,
     actorId: "system",
     actorRole: "system",
     bookingId: params.bookingId,
+    airportTransferId: params.airportTransferId,
     tripId: params.tripId,
     postings: [
       { account: "unsettled_fare_liability", direction: "debit", amountMinor: params.fareMinor },
@@ -89,6 +98,9 @@ export async function creditTripEarnings(
         : []),
       ...(params.platformFeeMinor > 0
         ? [{ account: "mireli_platform_fees_revenue" as const, direction: "credit" as const, amountMinor: params.platformFeeMinor }]
+        : []),
+      ...(vatMinor > 0
+        ? [{ account: "vat_payable" as const, direction: "credit" as const, amountMinor: vatMinor }]
         : []),
       ...(params.netMinor > 0
         ? [{
@@ -141,16 +153,19 @@ export async function pendingEarnings(driverId: string): Promise<PendingEstimate
   const held = await db.ledgerEntry.findMany({
     where: {
       status: "held",
-      booking: {
-        status: { in: ["confirmed", "boarded"] },
-        trip: { is: { driverId } },
-      },
+      OR: [
+        { booking: { is: { status: { in: ["confirmed", "boarded"] }, trip: { is: { driverId } } } } },
+        { airportTransfer: { is: { driverId, status: { in: ["confirmed", "in_progress"] } } } },
+      ],
     },
     select: {
       totalAmount: true,
       platformFeeAmount: true,
       homeSurchargeAmount: true,
-      booking: { select: { id: true, isCharter: true } },
+      vatAmount: true,
+      vatMinor: true,
+      booking: { select: { id: true, isCharter: true, charterPricingMode: true } },
+      airportTransfer: { select: { id: true, serviceFeeAmount: true } },
     },
     take: 200,
   });
@@ -161,13 +176,21 @@ export async function pendingEarnings(driverId: string): Promise<PendingEstimate
   );
   let pendingMinor = 0;
   for (const entry of held) {
+    if (entry.airportTransfer) {
+      pendingMinor += kesToMinor(entry.totalAmount) - (entry.vatMinor || entry.vatAmount * 100) - kesToMinor(entry.airportTransfer.serviceFeeAmount);
+      continue;
+    }
+    if (!entry.booking) continue;
     const policy = pickPolicy(policies, entry.booking.isCharter ? "charter" : "shared") ?? fallback;
     try {
       pendingMinor += computeAllocation({
         fareMinor: kesToMinor(entry.totalAmount),
         surchargeMinor: kesToMinor(entry.homeSurchargeAmount),
         platformFeeMinor: kesToMinor(entry.platformFeeAmount),
-        isCharter: entry.booking.isCharter,
+        vatMinor: entry.vatMinor || entry.vatAmount * 100,
+        commissionExempt: (entry.booking.isCharter && entry.booking.charterPricingMode === "stage") ||
+          (!entry.booking.isCharter && entry.homeSurchargeAmount > 0),
+        isCharter: entry.booking.isCharter && entry.booking.charterPricingMode !== "stage",
         policy,
       }).netMinor;
     } catch {
@@ -175,7 +198,8 @@ export async function pendingEarnings(driverId: string): Promise<PendingEstimate
       // surfaced by reconciliation instead.
     }
   }
-  return { pendingMinor, trips: new Set(held.map((entry) => entry.booking.id)).size };
+  const earningIds = held.map((entry) => entry.booking?.id ?? entry.airportTransfer?.id).filter((id): id is string => !!id);
+  return { pendingMinor, trips: new Set(earningIds).size };
 }
 
 async function policyContext(driverId: string) {

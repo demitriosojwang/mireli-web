@@ -470,7 +470,7 @@ describe("booking creation with no driver supply", () => {
       code: "MR-ABC123",
       status: "awaiting_payment",
       fareAmount: 1920,
-      vatAmount: 237,
+      vatAmount: 307,
       platformFeeAmount: 200,
       homeSurcharge: 0,
       creditApplied: 0,
@@ -503,10 +503,10 @@ describe("booking creation with no driver supply", () => {
 
     expect(response.status).toBe(200);
     const payload = await response.json();
-    // 4 × (KSh 430 driver fare + KSh 50 fee); VAT is withheld from the
-    // driver's fare and does not increase the customer's KSh 1,920 total.
+    // 4 × (KSh 430 driver fare + KSh 50 fee); 16% VAT is withheld from the
+    // full inclusive amount, including the KSh 50 per-seat fee.
     expect(payload.booking.fareAmount).toBe(1920);
-    expect(payload.booking.vatAmount).toBe(237);
+    expect(payload.booking.vatAmount).toBe(307);
     expect(payload.booking.baseFareAmount).toBe(1720);
     expect(payload.booking.platformFeeAmount).toBe(200);
     expect(payload.booking.vatInclusive).toBe(true);
@@ -516,7 +516,8 @@ describe("booking creation with no driver supply", () => {
       data: expect.objectContaining({
         charterPricingMode: "stage",
         fareAmount: 1920,
-        vatAmount: 237,
+        vatAmount: 307,
+        vatMinor: 30_720,
         platformFeeAmount: 200,
         cashDue: 1920,
         passengerIdNumber: expect.stringMatching(/^mireli-pii:v1:/),
@@ -578,7 +579,8 @@ describe("booking creation with no driver supply", () => {
       data: expect.objectContaining({
         charterPricingMode: "stage",
         fareAmount: 4_300, // 10 × (KSh 380 driver fare + KSh 50 Mi-Reli fee)
-        vatAmount: 524, // extracted from 10 × KSh 380 driver fare only
+        vatAmount: 688, // 16% of the KSh 4,300 customer total, held from payout
+        vatMinor: 68_800,
         platformFeeAmount: 500,
         homeSurcharge: 0,
       }),

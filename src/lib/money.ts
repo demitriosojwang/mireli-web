@@ -154,6 +154,7 @@ export async function recordCollection(params: {
   bookingId: string;
   totalAmount: number;
   vatAmount?: number;
+  vatMinor?: number;
   cashAmount: number;
   creditApplied: number;
   homeSurchargeAmount: number;
@@ -181,6 +182,7 @@ export async function recordCollection(params: {
         id: booking.ledgerEntry.id,
         bookingId: booking.id,
         tripId: booking.ledgerEntry.tripId,
+        vatMinor: booking.ledgerEntry.vatMinor || booking.ledgerEntry.vatAmount * 100,
         totalAmount: booking.ledgerEntry.totalAmount,
         cashAmount: booking.ledgerEntry.cashAmount,
         creditApplied: booking.ledgerEntry.creditApplied,
@@ -193,6 +195,7 @@ export async function recordCollection(params: {
         tripId: booking.tripId,
         totalAmount: params.totalAmount,
         vatAmount: params.vatAmount ?? 0,
+        vatMinor: params.vatMinor ?? (params.vatAmount ?? 0) * 100,
         cashAmount: params.cashAmount,
         creditApplied: params.creditApplied,
         homeSurchargeAmount: params.homeSurchargeAmount,
@@ -206,6 +209,7 @@ export async function recordCollection(params: {
       id: entry.id,
       bookingId: booking.id,
       tripId: entry.tripId,
+      vatMinor: entry.vatMinor,
       totalAmount: params.totalAmount,
       cashAmount: params.cashAmount,
       creditApplied: params.creditApplied,
@@ -615,11 +619,17 @@ export async function settleCompletedTrip(tx:Prisma.TransactionClient,tripId:str
     const entry=booking.ledgerEntry;
     if(booking.status!=="boarded" || !entry || entry.status!=="held")continue;
     const policy=await resolveCommissionPolicy(tx,{driverId:trip.driverId,category:booking.isCharter?"charter":"shared",at:now});
+    const vatMinor=entry.vatMinor || entry.vatAmount * 100;
+    const commissionExempt=(booking.isCharter && booking.charterPricingMode === "stage") ||
+      (!booking.isCharter && entry.homeSurchargeAmount > 0);
+    const commissionEligible=booking.isCharter && booking.charterPricingMode !== "stage";
     const allocation=computeAllocation({
       fareMinor:kesToMinor(entry.totalAmount),
       surchargeMinor:kesToMinor(entry.homeSurchargeAmount),
       platformFeeMinor:kesToMinor(entry.platformFeeAmount),
-      isCharter:booking.isCharter,
+      vatMinor,
+      commissionExempt,
+      isCharter:commissionEligible,
       policy,
     });
     // A partially boarded party needs an explicit operations decision about its
@@ -629,13 +639,13 @@ export async function settleCompletedTrip(tx:Prisma.TransactionClient,tripId:str
       tripId,bookingId:booking.id,driverId:trip.driverId,
       fareMinor:kesToMinor(entry.totalAmount),surchargeMinor:kesToMinor(entry.homeSurchargeAmount),
       platformFeeMinor:allocation.platformFeeMinor,commissionMinor:allocation.commissionMinor,
-      netMinor:allocation.netMinor,commissionPolicyId:policy.id,commissionRateBps:policy.rateBps,
+      vatMinor,netMinor:allocation.netMinor,commissionPolicyId:policy.id,commissionRateBps:commissionExempt?0:policy.rateBps,
       policySnapshot:policy.snapshot,status:needsReview?"pending":"available",releasedAt:needsReview?null:now,
     }});
     if(walletMode) {
       if(!needsReview)await creditTripEarnings(tx,{tripId,bookingId:booking.id,driverId:trip.driverId,
         fareMinor:kesToMinor(entry.totalAmount),surchargeMinor:kesToMinor(entry.homeSurchargeAmount),
-        platformFeeMinor:allocation.platformFeeMinor,commissionMinor:allocation.commissionMinor,netMinor:allocation.netMinor});
+        platformFeeMinor:allocation.platformFeeMinor,commissionMinor:allocation.commissionMinor,vatMinor,netMinor:allocation.netMinor});
     } else {
       const payout=await tx.payoutRecord.create({data:{driverId:trip.driverId,tripId,ledgerEntryId:entry.id,
         grossFareTotal:entry.totalAmount,commissionAmount:Math.round(allocation.commissionMinor/100),
@@ -750,11 +760,22 @@ export async function runReconciliationSweep(
     take: 100,
   });
   for (const tx of confirmedWithoutLedger) {
-    const applied = await confirmBookingPayment(tx.bookingId, {
-      receipt: tx.mpesaReceipt || tx.checkoutRequestId,
-      checkoutRequestId: tx.checkoutRequestId,
-    });
+    const applied = tx.bookingId
+      ? await confirmBookingPayment(tx.bookingId, { receipt: tx.mpesaReceipt || tx.checkoutRequestId, checkoutRequestId: tx.checkoutRequestId })
+      : tx.airportTransferId
+        ? await confirmAirportTransferPayment(tx.airportTransferId, { receipt: tx.mpesaReceipt || tx.checkoutRequestId, checkoutRequestId: tx.checkoutRequestId })
+        : false;
     if (applied) summary.recoveredPayments++;
+  }
+  const confirmedAirportWithoutLedger = await db.mpesaTransaction.findMany({
+    where: { status: "confirmed", bookingId: null, airportTransfer: { is: { ledgerEntry: null } } },
+    orderBy: { createdAt: "asc" },
+    take: 100,
+  });
+  for (const tx of confirmedAirportWithoutLedger) {
+    if (tx.airportTransferId && await confirmAirportTransferPayment(tx.airportTransferId, {
+      receipt: tx.mpesaReceipt || tx.checkoutRequestId, checkoutRequestId: tx.checkoutRequestId,
+    })) summary.recoveredPayments++;
   }
 
   // 1. Ambiguous STK pushes older than the sweep threshold
@@ -780,10 +801,11 @@ export async function runReconciliationSweep(
           confirmedAt: now,
         },
       });
-      const applied = await confirmBookingPayment(tx.bookingId, {
-        receipt: statusResult.mpesaReceipt,
-        checkoutRequestId: tx.checkoutRequestId,
-      });
+      const applied = tx.bookingId
+        ? await confirmBookingPayment(tx.bookingId, { receipt: statusResult.mpesaReceipt, checkoutRequestId: tx.checkoutRequestId })
+        : tx.airportTransferId
+          ? await confirmAirportTransferPayment(tx.airportTransferId, { receipt: statusResult.mpesaReceipt, checkoutRequestId: tx.checkoutRequestId })
+          : false;
       if (applied) summary.recoveredPayments++;
     } else {
       await db.mpesaTransaction.update({
@@ -894,6 +916,7 @@ export async function confirmBookingPayment(
         tripId: booking.tripId,
         totalAmount: booking.fareAmount,
         vatAmount: booking.vatAmount,
+        vatMinor: booking.vatMinor || booking.vatAmount * 100,
         cashAmount: booking.cashDue,
         creditApplied: booking.creditApplied,
         homeSurchargeAmount: booking.homeSurcharge,
@@ -907,6 +930,7 @@ export async function confirmBookingPayment(
       id: ledgerEntry.id,
       bookingId: booking.id,
       tripId: ledgerEntry.tripId,
+      vatMinor: ledgerEntry.vatMinor || ledgerEntry.vatAmount * 100,
       totalAmount: booking.fareAmount,
       cashAmount: booking.cashDue,
       creditApplied: booking.creditApplied,
@@ -940,4 +964,207 @@ export async function confirmBookingPayment(
     await attemptBookingTicketEmail(booking.id);
   }
   return true;
+}
+
+/** Confirm an airport transfer payment into the same held-fare ledger as SGR. */
+export async function confirmAirportTransferPayment(
+  transferId: string,
+  payment: { receipt: string; checkoutRequestId: string },
+): Promise<boolean> {
+  const result = await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "AirportTransfer" WHERE "id" = ${transferId} FOR UPDATE`;
+    const transfer = await tx.airportTransfer.findUnique({ where: { id: transferId }, include: { ledgerEntry: true } });
+    if (!transfer) return null;
+    const mpesa = await tx.mpesaTransaction.findUnique({ where: { checkoutRequestId: payment.checkoutRequestId } });
+    if (!mpesa || mpesa.airportTransferId !== transfer.id || mpesa.amount !== transfer.fareAmount || mpesa.status !== "confirmed") {
+      throw new DriverError(409, "AIRPORT_PAYMENT_MISMATCH", "The confirmed payment does not match this airport transfer.");
+    }
+    const entry = transfer.ledgerEntry ?? await tx.ledgerEntry.create({
+      data: {
+        airportTransferId: transfer.id,
+        totalAmount: transfer.fareAmount,
+        vatAmount: Math.round(transfer.vatMinor / 100),
+        vatMinor: transfer.vatMinor,
+        cashAmount: transfer.fareAmount,
+        creditApplied: 0,
+        homeSurchargeAmount: 0,
+        platformFeeAmount: transfer.serviceFeeAmount,
+        mpesaReceipt: payment.receipt,
+        collectedAt: new Date(),
+        status: "held",
+      },
+    });
+    await postCollection(tx, {
+      id: entry.id,
+      airportTransferId: transfer.id,
+      totalAmount: entry.totalAmount,
+      cashAmount: entry.cashAmount,
+      creditApplied: entry.creditApplied,
+    });
+    if (transfer.status === "awaiting_payment" && transfer.pickupAt > new Date()) {
+      await tx.airportTransfer.update({ where: { id: transfer.id }, data: { status: "requested" } });
+    }
+    return { transfer, entry };
+  });
+  if (!result) return false;
+  const { transfer, entry } = result;
+  const expiredOrCancelled = transfer.status === "cancelled" || transfer.pickupAt <= new Date();
+  await audit({
+    actorId: transfer.passengerId,
+    actorName: "Passenger",
+    actorRole: "passenger",
+    action: expiredOrCancelled ? "airport_payment.capture_after_closed_transfer" : "airport_payment.confirm",
+    entity: "airport_transfer",
+    entityId: transfer.id,
+    metadata: { receipt: payment.receipt, amount: entry.cashAmount, ledgerEntryId: entry.id, status: transfer.status },
+  });
+  if (expiredOrCancelled) {
+    await executeAirportTransferCancellation(transfer.id, { id: "system", name: "Settlement service", role: "system" }, true);
+  }
+  return true;
+}
+
+/** Settle a completed airport ride: flat service fee and VAT are retained, all
+ * remaining fare is credited to the assigned driver's wallet. */
+export async function settleAirportTransfer(
+  tx: Prisma.TransactionClient,
+  transferId: string,
+  driverId: string,
+): Promise<void> {
+  const transfer = await tx.airportTransfer.findUnique({
+    where: { id: transferId },
+    include: { ledgerEntry: true, earningsAllocation: true },
+  });
+  if (transfer && !transfer.ledgerEntry && transfer.fareAmount === 0) return; // preserve pre-paid-flow legacy requests
+  if (!transfer || transfer.driverId !== driverId || !transfer.ledgerEntry || transfer.ledgerEntry.status !== "held") {
+    throw new DriverError(409, "AIRPORT_SETTLEMENT_REQUIRED", "This airport transfer has no eligible held payment to settle.");
+  }
+  const config = await tx.platformConfig.findUnique({ where: { id: "main" }, select: { driverWalletEnabled: true } });
+  if (!config?.driverWalletEnabled) {
+    throw new DriverError(503, "AIRPORT_WALLET_UNAVAILABLE", "Driver wallet settlement is unavailable. Contact Mireli support before completing this transfer.");
+  }
+  const entry = transfer.ledgerEntry;
+  const fareMinor = kesToMinor(entry.totalAmount);
+  const vatMinor = entry.vatMinor || entry.vatAmount * 100;
+  const platformFeeMinor = kesToMinor(transfer.serviceFeeAmount);
+  const netMinor = fareMinor - vatMinor - platformFeeMinor;
+  if (netMinor < 0 || fareMinor !== vatMinor + platformFeeMinor + netMinor) {
+    throw new DriverError(409, "AIRPORT_SETTLEMENT_INVALID", "This transfer's fare does not balance for settlement.");
+  }
+  const now = new Date();
+  await tx.earningsAllocation.create({
+    data: {
+      airportTransferId: transfer.id,
+      driverId,
+      fareMinor,
+      surchargeMinor: 0,
+      platformFeeMinor,
+      commissionMinor: 0,
+      vatMinor,
+      netMinor,
+      commissionRateBps: 0,
+      policySnapshot: JSON.stringify({ type: "airport_transfer", serviceFeeAmount: transfer.serviceFeeAmount, vatMinor }),
+      status: "available",
+      releasedAt: now,
+    },
+  });
+  await creditTripEarnings(tx, {
+    airportTransferId: transfer.id,
+    driverId,
+    fareMinor,
+    surchargeMinor: 0,
+    platformFeeMinor,
+    commissionMinor: 0,
+    vatMinor,
+    netMinor,
+  });
+  await tx.ledgerEntry.update({ where: { id: entry.id }, data: { status: "driver_payable", statusChangedAt: now } });
+  await tx.airportTransfer.update({ where: { id: transfer.id }, data: {
+    status: "completed", completedAt: now, driverLat: null, driverLng: null, driverSeenAt: null, etaSeconds: null,
+  } });
+  await tx.auditLog.create({ data: {
+    actorId: driverId,
+    actorRole: "driver",
+    actorName: "Airport transfer driver",
+    action: "airport_transfer.completed",
+    entity: "airport_transfer",
+    entityId: transfer.id,
+    metadata: JSON.stringify({ fareMinor, vatMinor, platformFeeMinor, netMinor }),
+  } });
+}
+
+/** Apply the SGR refund window to a paid airport transfer. Late passenger
+ * cancellations receive the same 75% travel credit; platform cancellations
+ * always receive the full cash refund. */
+export async function executeAirportTransferCancellation(
+  transferId: string,
+  actor: { id: string; name: string; role: "passenger" | "admin" | "system" | "driver" },
+  platformCancelled = false,
+): Promise<{ outcome: string; tier: "early" | "late" | "platform_cancelled" | null }> {
+  const config = await getConfig();
+  const result = await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "AirportTransfer" WHERE "id" = ${transferId} FOR UPDATE`;
+    const transfer = await tx.airportTransfer.findUnique({ where: { id: transferId }, include: { ledgerEntry: true } });
+    if (!transfer) throw new DriverError(404, "TRANSFER_NOT_FOUND", "Airport transfer not found.");
+    if (["completed", "in_progress"].includes(transfer.status) && !platformCancelled) {
+      throw new DriverError(409, "TRANSFER_NOT_CANCELLABLE", "This transfer can no longer be cancelled.");
+    }
+    if (!transfer.ledgerEntry) {
+      if (transfer.status !== "cancelled") {
+        await tx.airportTransfer.update({ where: { id: transfer.id }, data: { status: "cancelled", cancelledAt: new Date() } });
+      }
+      return { outcome: "voided_unpaid", tier: null as "early" | "late" | "platform_cancelled" | null, refundId: null };
+    }
+    const priorRefund = await tx.refundRecord.findFirst({
+      where: { airportTransferId: transfer.id, status: { in: ["pending", "completed", "failed"] } },
+      orderBy: { initiatedAt: "desc" },
+    });
+    if (transfer.status === "cancelled" && priorRefund) {
+      return { outcome: priorRefund.status === "completed" ? "refunded" : priorRefund.status === "failed" ? "refund_failed" : "refund_pending",
+        tier: "platform_cancelled" as const, refundId: null };
+    }
+    const priorCredit = await tx.credit.findFirst({ where: { sourceAirportTransferId: transfer.id }, select: { id: true } });
+    if (transfer.status === "cancelled" && priorCredit) return { outcome: "late_credit_issued", tier: "late" as const, refundId: null };
+    const tier: "early" | "late" | "platform_cancelled" = platformCancelled
+      ? "platform_cancelled"
+      : getPassengerCancellationTier(new Date(), transfer.pickupAt, config.fullRefundCutoffMinutes);
+    const now = new Date();
+    await tx.airportTransfer.update({ where: { id: transfer.id }, data: {
+      status: "cancelled", cancelledAt: now, driverLat: null, driverLng: null, driverSeenAt: null, etaSeconds: null,
+    } });
+    if (tier === "late") {
+      const creditAmount = calculateLateCancellationCredit(transfer.ledgerEntry.totalAmount);
+      if (creditAmount > 0) {
+        await tx.credit.create({ data: {
+          passengerId: transfer.passengerId,
+          sourceAirportTransferId: transfer.id,
+          amount: creditAmount,
+          initialAmount: creditAmount,
+          note: `Late cancellation of airport transfer ${transfer.id} — 75% travel credit`,
+          expiresAt: new Date(now.getTime() + LATE_CANCELLATION_CREDIT_VALIDITY_DAYS * 24 * 60 * 60 * 1000),
+        } });
+      }
+      await tx.ledgerEntry.update({ where: { id: transfer.ledgerEntry.id }, data: { status: creditAmount > 0 ? "partially_converted_to_credit" : "forfeited", statusChangedAt: now } });
+      return { outcome: "late_credit_issued", tier, refundId: null };
+    }
+    const method = transfer.ledgerEntry.collectedAt && now.getTime() - transfer.ledgerEntry.collectedAt.getTime() < REFUND_METHOD_WINDOW_MS ? "reversal" : "b2c";
+    const refund = await tx.refundRecord.create({ data: {
+      ledgerEntryId: transfer.ledgerEntry.id,
+      airportTransferId: transfer.id,
+      amount: transfer.ledgerEntry.cashAmount,
+      reason: tier === "platform_cancelled" ? "platform_cancelled" : "cancelled_early",
+      method,
+      status: "pending",
+    } });
+    return { outcome: "refund_pending", tier, refundId: refund.id };
+  });
+  if (result.refundId) {
+    const status = await submitRefund(result.refundId);
+    await audit({ actorId: actor.id, actorName: actor.name, actorRole: actor.role,
+      action: `airport_transfer.${result.tier === "platform_cancelled" ? "platform_refund" : "early_refund"}`,
+      entity: "airport_transfer", entityId: transferId, metadata: { outcome: status, tier: result.tier } });
+    return { outcome: status === "completed" ? "refunded" : status === "failed" ? "refund_failed" : "refund_pending", tier: result.tier };
+  }
+  await audit({ actorId: actor.id, actorName: actor.name, actorRole: actor.role, action: `airport_transfer.${result.tier === "late" ? "late_credit" : "cancelled"}`, entity: "airport_transfer", entityId: transferId, metadata: { outcome: result.outcome, tier: result.tier } });
+  return { outcome: result.outcome, tier: result.tier };
 }

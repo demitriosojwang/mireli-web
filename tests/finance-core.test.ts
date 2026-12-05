@@ -191,6 +191,22 @@ describe("commission engine", () => {
     expect(allocation.netMinor).toBe(45_000);
   });
 
+  it("withholds inclusive VAT before the platform fee and waives charter commission for stage charters", () => {
+    const allocation = computeAllocation({
+      fareMinor: 192_000,
+      surchargeMinor: 0,
+      platformFeeMinor: 20_000,
+      vatMinor: 30_720,
+      commissionExempt: true,
+      isCharter: false,
+      policy: policy({ rateBps: 1500 }),
+    });
+    expect(allocation.platformFeeMinor).toBe(20_000);
+    expect(allocation.commissionMinor).toBe(0);
+    expect(allocation.netMinor).toBe(141_280);
+    expect(allocation.platformFeeMinor + allocation.commissionMinor + allocation.netMinor + 30_720).toBe(192_000);
+  });
+
   it("never charges commission on the home surcharge", () => {
     const allocation = computeAllocation({
       fareMinor: 200_000,

@@ -161,18 +161,22 @@ export function computeAllocation(params: {
   fareMinor: number;
   surchargeMinor: number;
   platformFeeMinor: number;
+  vatMinor?: number;
+  commissionExempt?: boolean;
   isCharter: boolean;
   policy: ResolvedPolicy;
 }): Allocation {
   const fareMinor = assertMinor(params.fareMinor, "Fare");
-  const surchargeMinor = assertMinor(params.surchargeMinor, "Surcharge", 0, fareMinor);
-  const platformFeeMinor = assertMinor(params.platformFeeMinor, "Platform fee", 0, fareMinor);
-  if (surchargeMinor + platformFeeMinor > fareMinor) {
+  const vatMinor = assertMinor(params.vatMinor ?? 0, "VAT", 0, fareMinor);
+  const fareAfterVatMinor = fareMinor - vatMinor;
+  const surchargeMinor = assertMinor(params.surchargeMinor, "Surcharge", 0, fareAfterVatMinor);
+  const platformFeeMinor = assertMinor(params.platformFeeMinor, "Platform fee", 0, fareAfterVatMinor);
+  if (surchargeMinor + platformFeeMinor > fareAfterVatMinor) {
     throw new DriverError(409, "INVALID_LEDGER", "Charges exceed the collected fare.");
   }
-  const baseMinor = fareMinor - surchargeMinor;
+  const baseMinor = fareAfterVatMinor - surchargeMinor;
   const policyTake =
-    params.policy.kind === "fixed"
+    params.commissionExempt ? 0 : params.policy.kind === "fixed"
       ? assertMinor(params.policy.fixedAmountMinor, "Fixed commission")
       : Math.round((baseMinor * params.policy.rateBps) / 10000);
   if (!Number.isSafeInteger(policyTake) || policyTake < 0) {
@@ -185,9 +189,9 @@ export function computeAllocation(params: {
   if (commissionMinor < 0) {
     throw new DriverError(409, "INVALID_LEDGER", "Charter fare is too low to include Mireli's fee within the platform share.");
   }
-  const netMinor = fareMinor - platformShareMinor;
+  const netMinor = fareAfterVatMinor - platformShareMinor;
   if (netMinor < 0) throw new DriverError(409, "INVALID_LEDGER", "Commission exceeds the fare.");
-  if (fareMinor !== platformFeeMinor + commissionMinor + netMinor) {
+  if (fareAfterVatMinor !== platformFeeMinor + commissionMinor + netMinor) {
     throw new DriverError(409, "INVALID_LEDGER", "The allocation does not add back to the fare.");
   }
   return {

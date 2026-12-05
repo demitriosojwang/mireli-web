@@ -40,14 +40,29 @@ describe("shared off-stage surcharge", () => {
       surchargePerSeat: 150,
       totalSurcharge: 150,
       platformFeeAmount: 50,
-      driverPayoutAmount: 550,
+      vatMinor: 9_600,
+      driverPayoutMinor: 45_400,
+      driverPayoutAmount: 454,
       totalAmount: 600,
     });
     expect(calculateSharedOffstageFare(400, 6_000, 3)).toMatchObject({
       totalSurcharge: 450,
       platformFeeAmount: 150,
-      driverPayoutAmount: 1_650,
+      vatMinor: 28_800,
+      driverPayoutMinor: 136_200,
+      driverPayoutAmount: 1_362,
       totalAmount: 1_800,
+    });
+  });
+
+  it("matches the agreed 10 km address example including VAT withholding", () => {
+    expect(calculateSharedOffstageFare(430, 10_000, 1)).toMatchObject({
+      surchargePerSeat: 250,
+      totalAmount: 730,
+      vatMinor: 11_680,
+      platformFeeAmount: 50,
+      driverPayoutMinor: 56_320,
+      driverPayoutAmount: 563.2,
     });
   });
 

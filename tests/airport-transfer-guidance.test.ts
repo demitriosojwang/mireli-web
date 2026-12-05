@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   findMany: vi.fn(), findFirst: vi.fn(), findDriver: vi.fn(), findPassenger: vi.fn(),
   findUnique: vi.fn(), updateMany: vi.fn(), transaction: vi.fn(), count: vi.fn(),
-  create: vi.fn(), query: vi.fn(), eligibleIds: vi.fn(),
+  create: vi.fn(), query: vi.fn(), eligibleIds: vi.fn(), route: vi.fn(),
 }));
 vi.mock("@/lib/db", () => ({ db: {
   $transaction: mocks.transaction, $queryRaw: mocks.query,
@@ -16,6 +16,8 @@ vi.mock("@/lib/db", () => ({ db: {
 } }));
 vi.mock("@/lib/driver/availability", () => ({ getEligibleDriverIds: mocks.eligibleIds }));
 vi.mock("@/lib/driver/eligibility", () => ({ evaluateDriverApplication: () => ({ eligible: true }) }));
+vi.mock("@/lib/driver/amazon-location", () => ({ calculateAmazonDriverRoute: mocks.route }));
+vi.mock("@/lib/money", () => ({ settleAirportTransfer: vi.fn(), executeAirportTransferCancellation: vi.fn() }));
 
 import { db } from "@/lib/db";
 import {
@@ -44,6 +46,7 @@ beforeEach(() => {
   mocks.findUnique.mockResolvedValue(null);
   mocks.count.mockResolvedValue(0);
   mocks.eligibleIds.mockResolvedValue(["driver"]);
+  mocks.route.mockResolvedValue({ distanceMeters: 5_000 });
   mocks.updateMany.mockResolvedValue({ count: 1 });
 });
 afterEach(() => vi.useRealTimers());
@@ -53,13 +56,15 @@ describe("airport trip guidance", () => {
     const body = {
       airport: "mba", direction: "to", address: ride.address, addressPin, airportPin,
       pickupNote: ride.pickupNote, contactPhone: "+254712000000", requestKey: "guidance-request-01",
-      date: "2026-11-24", time: "14:10", passengers: 2,
+      date: "2026-11-24", time: "14:10", passengers: 2, vehicleCapacity: 4,
     };
     await expect(createAirportTransfer("passenger", { ...body, airportPin: addressPin })).rejects.toMatchObject({ code: "AIRPORT_PIN_OUTSIDE_AREA" });
     expect(mocks.create).not.toHaveBeenCalled();
     await createAirportTransfer("passenger", body);
     expect(mocks.create.mock.calls[0][0].data).toMatchObject({
-      addressLat: addressPin.lat, addressLng: addressPin.lng, airportLat: airportPin.lat, airportLng: airportPin.lng, pickupNote: ride.pickupNote,
+      addressLat: addressPin.lat, addressLng: addressPin.lng, airportLat: airportPin.lat, airportLng: airportPin.lng,
+      pickupNote: ride.pickupNote, vehicleCapacity: 4, distanceMeters: 5_000, fareAmount: 750, serviceFeeAmount: 250, vatMinor: 12_000,
+      status: "awaiting_payment",
     });
   });
 
