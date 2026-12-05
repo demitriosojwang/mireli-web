@@ -723,6 +723,7 @@ model JournalEntry {
   postings     LedgerPosting[]
   @@index([kind, occurredAt])
   @@index([occurredAt])
+  @@index([airportTransferId])
 }
 
 // Debits and credits. The engine refuses to write an unbalanced journal.
