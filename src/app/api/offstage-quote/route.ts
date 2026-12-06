@@ -99,7 +99,10 @@ export async function POST(req: NextRequest) {
 
   const cacheKey = [
     route.id, stage.id, trip.id, direction, pricedSeats, trip.driver?.cabType ?? "",
-    hasPin ? `${pin!.lat},${pin!.lng}` : (address as string).trim().toLowerCase(),
+    // Group pins about 11 m apart so a small drag reuses one paid quote.
+    hasPin
+      ? `${(pin!.lat as number).toFixed(4)},${(pin!.lng as number).toFixed(4)}`
+      : (address as string).trim().toLowerCase(),
   ].join("|");
   const cached = quoteCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
@@ -187,6 +190,7 @@ export async function POST(req: NextRequest) {
     totalSurcharge: fare.totalSurcharge,
     platformFeeAmount: fare.platformFeeAmount,
     distanceMeters: quote.distanceMeters,
+    degraded: quote.degraded,
     latitude: quote.location.latitude,
     longitude: quote.location.longitude,
     nearestStageName: quote.nearestStage.name,
@@ -211,6 +215,7 @@ export async function POST(req: NextRequest) {
       tripId: trip.id,
       seats: pricedSeats,
       distanceMeters: quote.distanceMeters,
+      degraded: quote.degraded,
       totalAmount: fare.totalAmount,
       warnings: quote.warnings.length,
       suggestions: quote.suggestions.length,

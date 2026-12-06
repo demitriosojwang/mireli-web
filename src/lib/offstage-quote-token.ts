@@ -46,7 +46,8 @@ function isClaims(value: unknown): value is OffstageQuoteClaims {
     typeof claims.latitude === "number" && Number.isFinite(claims.latitude) &&
     typeof claims.longitude === "number" && Number.isFinite(claims.longitude) &&
     typeof claims.distanceMeters === "number" && Number.isSafeInteger(claims.distanceMeters) &&
-    claims.distanceMeters > 0 &&
+    // 0 is a valid distance: the stage-fare fallback after a routing timeout.
+    claims.distanceMeters >= 0 &&
     typeof claims.expiresAt === "number" && Number.isSafeInteger(claims.expiresAt);
 }
 

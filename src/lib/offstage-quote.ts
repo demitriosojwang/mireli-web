@@ -10,6 +10,7 @@ import {
   isMombasaCoastLocation,
   nearestOffstageStage,
   nearestStageAlongRoute,
+  OFFSTAGE_FALLBACK_NOTE,
   OFFSTAGE_LONG_DETOUR_METERS,
   OFFSTAGE_MAX_ROAD_DISTANCE_METERS,
   OFFSTAGE_ROUTE_CORRIDOR_METERS,
@@ -43,7 +44,10 @@ export type OffstageAddressSuggestion = { label: string; latitude: number; longi
 export type OffstageQuote = {
   nearestStage: OffstageStage;
   location: GeoLocation;
+  /** 0 when the road distance could not be measured (see `degraded`). */
   distanceMeters: number;
+  /** True when the distance call timed out and the stage fare alone applies. */
+  degraded: boolean;
   resolvedAddress: string | null;
   suggestions: OffstageAddressSuggestion[];
   warnings: string[];
@@ -189,13 +193,24 @@ async function evaluateResolvedLocation(
 
   const nearestStage = nearestStageAlongRoute(stages.filter((stage) => stage.order > 0), location, routePoints) ??
     findNearestOffstageStage(stages, location);
-  const distanceMeters = await stageToDoorDistance(nearestStage, location, direction);
-  const warnings = offstageDistanceWarnings(distanceMeters);
+
+  // A timeout on the distance call must not cost the passenger the trip: fall
+  // back to the approved stage fare with no surcharge and say so plainly.
+  let distanceMeters: number;
+  let degraded = false;
+  try {
+    distanceMeters = await stageToDoorDistance(nearestStage, location, direction);
+  } catch (error) {
+    if (!(error instanceof OffstageQuoteError) || error.code !== "QUOTE_UNAVAILABLE") throw error;
+    distanceMeters = 0;
+    degraded = true;
+  }
+  const warnings = degraded ? [OFFSTAGE_FALLBACK_NOTE] : offstageDistanceWarnings(distanceMeters);
   if (distanceMeters > OFFSTAGE_MAX_ROAD_DISTANCE_METERS) {
     throw new OffstageQuoteError("ADDRESS_TOO_FAR");
   }
 
-  return { nearestStage, location, distanceMeters, warnings };
+  return { nearestStage, location, distanceMeters, degraded, warnings };
 }
 
 /** Quote a map-selected coordinate after checking it follows the selected trip's route. */
@@ -211,6 +226,7 @@ export async function quoteOffstageCoordinate(
     resolvedAddress: null,
     suggestions: [],
   };
+
 }
 
 type GeocodedCandidate = { label: string; location: GeoLocation };

@@ -163,6 +163,14 @@ export function nearestStageAlongRoute(
   return best?.stage ?? nearestConfiguredStage(configured, location);
 }
 
+/**
+ * Used when the paid road-distance call times out: the trip still goes ahead
+ * at the approved stage fare, without a distance surcharge. The passenger and
+ * the driver both need to know why the amount has no mileage component.
+ */
+export const OFFSTAGE_FALLBACK_NOTE =
+  "We couldn't confirm the road distance in time, so this trip is priced at the approved SGR stage fare with no distance surcharge. Your driver still goes to the address you confirmed.";
+
 /** Warnings shown with a quote; an empty list means the detour is ordinary. */
 export function offstageDistanceWarnings(distanceMeters: number): string[] {
   if (!Number.isSafeInteger(distanceMeters) || distanceMeters <= 0) return [];

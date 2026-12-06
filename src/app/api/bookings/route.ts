@@ -17,7 +17,7 @@ import { verifyOffstageQuote } from "@/lib/offstage-quote-token";
 import { getApprovedStageFare } from "@/lib/fare-catalogue";
 import { bookingFeePerUnit, bookingFeeUnits, getStageFareForVehicle, isPerRideVehicle } from "@/lib/vehicle-fares";
 import { vehicleCategoryFromCabType } from "@/lib/vehicle-types";
-import { isMombasaCoastLocation, isValidGeoLocation, nearestConfiguredStage, OFFSTAGE_MAX_ROAD_DISTANCE_METERS, OFFSTAGE_ROUTE_CORRIDOR_METERS } from "@/lib/offstage-quote-core";
+import { isMombasaCoastLocation, isValidGeoLocation, nearestConfiguredStage, OFFSTAGE_FALLBACK_NOTE, OFFSTAGE_MAX_ROAD_DISTANCE_METERS, OFFSTAGE_ROUTE_CORRIDOR_METERS } from "@/lib/offstage-quote-core";
 import { expireUnpaidBookingReservations } from "@/lib/unpaid-booking-expiry";
 import { assertPassengerPiiEncryptionReady, encryptPassengerIdNumber } from "@/lib/passenger-pii";
 import { MIRELI_SUPPORT_PHONE_E164 } from "@/lib/support";
@@ -335,11 +335,12 @@ export async function POST(req: NextRequest) {
   // the trusted stage position and road distance; the fare is recomputed here
   // from the current approved stage fare, so it cannot set a price.
   let offstageQuoteLocked = false;
+  let offstageDegraded = false;
   if (homePickup && !isCharter) {
     const verified = typeof offstageQuoteToken === "string" ? verifyOffstageQuote(offstageQuoteToken) : null;
     const lockedDistance = verified && verified.routeId === route.id && verified.tripId === tripId &&
       verified.journeyStageId === stage.id && verified.direction === direction &&
-      verified.distanceMeters > 0 && verified.distanceMeters <= OFFSTAGE_MAX_ROAD_DISTANCE_METERS &&
+      verified.distanceMeters >= 0 && verified.distanceMeters <= OFFSTAGE_MAX_ROAD_DISTANCE_METERS &&
       isMombasaCoastLocation({ latitude: verified.latitude, longitude: verified.longitude })
       ? verified : null;
     const lockedStage = lockedDistance
@@ -358,9 +359,26 @@ export async function POST(req: NextRequest) {
       if (offstageQuoteLocked && lockedDistance) {
         quotedDistance = lockedDistance.distanceMeters;
       } else {
-        const quote: Awaited<ReturnType<typeof quoteOffstageCoordinate>> = offstageDestination
-          ? await quoteOffstageCoordinate(route.id, stage.id, offstageDestination, route.stages, direction)
-          : await quoteOffstageAddress(route.id, String(homeAddress).trim(), stage.id, route.stages, direction);
+        let quote: Awaited<ReturnType<typeof quoteOffstageCoordinate>>;
+        try {
+          quote = offstageDestination
+            ? await quoteOffstageCoordinate(route.id, stage.id, offstageDestination, route.stages, direction)
+            : await quoteOffstageAddress(route.id, String(homeAddress).trim(), stage.id, route.stages, direction);
+        } catch (error) {
+          // A timed-out distance call falls back to the approved stage fare:
+          // no surcharge, and the passenger keeps the seat they are paying for.
+          if (!(error instanceof OffstageQuoteError) || error.code !== "QUOTE_UNAVAILABLE") throw error;
+          offstageDegraded = true;
+          quote = {
+            nearestStage: stage,
+            location: offstageDestination ?? { latitude: stage.lat, longitude: stage.lng },
+            distanceMeters: 0,
+            degraded: true,
+            resolvedAddress: null,
+            suggestions: [],
+            warnings: [OFFSTAGE_FALLBACK_NOTE],
+          };
+        }
         offstageDestination = quote.location;
         stage = quote.nearestStage;
         quotedDistance = quote.distanceMeters;
@@ -617,7 +635,7 @@ export async function POST(req: NextRequest) {
     action: isCharter ? "booking.create.charter" : "booking.create",
     entity: "booking",
     entityId: booking.id,
-    metadata: { code: booking.code, total, platformFeeAmount, vatAmount, vatInclusive, creditApplied, cashDue, allocation: allocation.note, passengerName: fullName, passengerPhone: phone, passengerNationality: nationality, passengerGender: gender, offstage: offstageQuote ? { locked: offstageQuoteLocked, distanceMeters: offstageQuote.distanceMeters, surchargePerSeat: offstageQuote.surchargePerSeat } : undefined },
+    metadata: { code: booking.code, total, platformFeeAmount, vatAmount, vatInclusive, creditApplied, cashDue, allocation: allocation.note, passengerName: fullName, passengerPhone: phone, passengerNationality: nationality, passengerGender: gender, offstage: offstageQuote ? { locked: offstageQuoteLocked, degraded: offstageDegraded, distanceMeters: offstageQuote.distanceMeters, surchargePerSeat: offstageQuote.surchargePerSeat } : undefined },
   });
 
   // Fully covered by credit? Confirm immediately — no cash ever moves.

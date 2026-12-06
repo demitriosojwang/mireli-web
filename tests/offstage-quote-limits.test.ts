@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  OFFSTAGE_FALLBACK_NOTE,
   OFFSTAGE_LONG_DETOUR_METERS,
   OFFSTAGE_MAX_ROAD_DISTANCE_METERS,
   distanceKm,
@@ -8,6 +9,7 @@ import {
   routeOffsetMeters,
   type OffstageStage,
 } from "@/lib/offstage-quote-core";
+import { calculateSharedOffstageFare } from "@/lib/pricing";
 
 const stage = (overrides: Partial<OffstageStage> = {}): OffstageStage => ({
   id: "stage-1",
@@ -77,6 +79,14 @@ describe("off-stage distance limits", () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatch(/long detour/i);
     expect(warnings[0]).toContain("9.5 km");
+  });
+
+  it("prices a timed-out distance call at the stage fare with no surcharge", () => {
+    expect(OFFSTAGE_FALLBACK_NOTE).toMatch(/stage fare/i);
+    expect(OFFSTAGE_FALLBACK_NOTE).toMatch(/no distance surcharge/i);
+    // A KSh 430 stage plus the KSh 50 fee; zero distance adds nothing.
+    expect(calculateSharedOffstageFare(430, 0, 1, 50).totalAmount).toBe(480);
+    expect(calculateSharedOffstageFare(430, 0, 2, 50).totalAmount).toBe(960);
   });
 
   it("explains addresses beyond the shared-hail limit", () => {

@@ -36,6 +36,11 @@ describe("off-stage quote tokens", () => {
     expect(verifyOffstageQuote(token, now + (OFFSTAGE_QUOTE_TTL_SECONDS + 5) * 1000)).toBeNull();
   });
 
+  it("accepts a zero distance from the stage-fare fallback", () => {
+    const token = signOffstageQuote({ ...claims, distanceMeters: 0 });
+    expect(verifyOffstageQuote(token)?.distanceMeters).toBe(0);
+  });
+
   it("rejects edited payloads", () => {
     const token = signOffstageQuote(claims);
     const [payload, signature] = token.split(".");

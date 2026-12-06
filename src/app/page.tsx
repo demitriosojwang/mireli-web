@@ -162,6 +162,7 @@ type OffstageQuoteResponse = {
   nearestStageName: string;
   latitude: number;
   longitude: number;
+  degraded: boolean;
   resolvedAddress: string | null;
   suggestions: { label: string; latitude: number; longitude: number }[];
   warnings: string[];
@@ -220,6 +221,8 @@ export default function Home() {
   const [offstageQuoteStatus, setOffstageQuoteStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [offstageQuoteError, setOffstageQuoteError] = useState<{ message: string; canPinOnRoute: boolean } | null>(null);
   const offstageQuoteRequest = useRef<AbortController | null>(null);
+  const offstagePinTimer = useRef<number | undefined>(undefined);
+  const offstageQuoteCache = useRef(new Map<string, { value: OffstageQuoteResponse; expiresAt: number }>());
   const [charter, setCharter] = useState(false);
   const [vehicleChoice, setVehicleChoice] = useState<{ key: string; optionId: string; category: VehicleCategory } | null>(null);
   const [preferredTripId, setPreferredTripId] = useState<string | null>(null);
@@ -739,8 +742,33 @@ export default function Home() {
     Math.abs(offstageQuote.latitude - sgrAddress.lat) < 1e-6 &&
     Math.abs(offstageQuote.longitude - sgrAddress.lng) < 1e-6;
 
+  function applyOffstageQuote(result: OffstageQuoteResponse) {
+    setOffstageQuote(result);
+    setOffstageQuoteStatus("ready");
+    // A cached answer can cover a pin a few metres away; confirm the point that
+    // was actually priced so the shown location matches the amount.
+    setSgrAddress((current) => current && current.id === "private-address" &&
+      (Math.abs(current.lat - result.latitude) > 1e-7 || Math.abs(current.lng - result.longitude) > 1e-7)
+      ? { ...current, lat: result.latitude, lng: result.longitude }
+      : current);
+  }
+
   async function runOffstageQuote(input: { text?: string; place?: PassengerPlace }) {
     if (!selectedPoint || !selectedTrip) return;
+    const quoteKey = [
+      selectedPoint.point.id,
+      selectedTrip.id,
+      seats,
+      input.place
+        ? `${input.place.lat.toFixed(4)},${input.place.lng.toFixed(4)}`
+        : `t:${(input.text ?? "").trim().toLowerCase()}`,
+    ].join("|");
+    const cachedQuote = offstageQuoteCache.current.get(quoteKey);
+    if (cachedQuote && cachedQuote.expiresAt > Date.now()) {
+      setOffstageQuoteError(null);
+      applyOffstageQuote(cachedQuote.value);
+      return;
+    }
     offstageQuoteRequest.current?.abort();
     const controller = new AbortController();
     offstageQuoteRequest.current = controller;
@@ -762,8 +790,9 @@ export default function Home() {
         timeoutMs: 20_000,
       });
       if (controller.signal.aborted) return;
-      setOffstageQuote(result);
-      setOffstageQuoteStatus("ready");
+      if (offstageQuoteCache.current.size >= 40) offstageQuoteCache.current.clear();
+      offstageQuoteCache.current.set(quoteKey, { value: result, expiresAt: Date.now() + 60_000 });
+      applyOffstageQuote(result);
     } catch (error) {
       if (controller.signal.aborted) return;
       setOffstageQuote(null);
@@ -773,6 +802,22 @@ export default function Home() {
         canPinOnRoute: error instanceof ApiError ? error.payload?.canPinOnRoute !== false : true,
       });
     }
+  }
+
+  /**
+   * Pinning is chatty: every tap is a new point and each quote costs two paid
+   * Location calls. Wait for the rider to stop moving the pin, and drop any
+   * call still in flight for the previous position.
+   */
+  function queueOffstageQuote(place: PassengerPlace) {
+    if (offstagePinTimer.current !== undefined) window.clearTimeout(offstagePinTimer.current);
+    offstageQuoteRequest.current?.abort();
+    setOffstageQuoteStatus("loading");
+    setOffstageQuoteError(null);
+    offstagePinTimer.current = window.setTimeout(() => {
+      offstagePinTimer.current = undefined;
+      void runOffstageQuote({ place });
+    }, 500);
   }
 
   function routeAddressChanged(value: string) {
@@ -814,6 +859,12 @@ export default function Home() {
   useLayoutEffect(() => () => paymentCheckInFlight.current?.abort(), [
     showBookingAction, selectedTrip?.id, seats, charter, homePickup, sgrAddress,
   ]);
+
+  // Drop a pending pin quote if the planner unmounts mid-drag.
+  useEffect(() => () => {
+    if (offstagePinTimer.current !== undefined) window.clearTimeout(offstagePinTimer.current);
+    offstageQuoteRequest.current?.abort();
+  }, []);
 
   function editJourney() {
     flushSync(() => {
@@ -875,7 +926,7 @@ export default function Home() {
       lng,
     };
     selectSgrAddress(place);
-    void runOffstageQuote({ place });
+    queueOffstageQuote(place);
   }
 
   const airportMode = destinationType === "airport";
