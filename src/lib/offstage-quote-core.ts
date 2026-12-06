@@ -34,13 +34,29 @@ export function isValidGeoLocation(location: GeoLocation): boolean {
     location.longitude >= -180 && location.longitude <= 180;
 }
 
+function isQuotableOffstageStage(
+  stage: Pick<OffstageStage, "name" | "order" | "lat" | "lng" | "fare">,
+): boolean {
+  return stage.order > 0 && stage.name.trim().length > 0 &&
+    Number.isSafeInteger(stage.fare) && stage.fare > 0 &&
+    isMombasaCoastLocation({ latitude: stage.lat, longitude: stage.lng });
+}
+
 export function hasCompleteOffstageStageLocations(
   stages: Array<Pick<OffstageStage, "name" | "order" | "lat" | "lng" | "fare">>,
 ): boolean {
   const customerStages = stages.filter((stage) => stage.order > 0);
-  return customerStages.length > 0 && customerStages.every((stage) =>
-    stage.name.trim().length > 0 && Number.isSafeInteger(stage.fare) && stage.fare > 0 &&
-    isMombasaCoastLocation({ latitude: stage.lat, longitude: stage.lng }));
+  return customerStages.length > 0 && customerStages.every((stage) => isQuotableOffstageStage(stage));
+}
+
+/**
+ * A route can quote a desired location as long as one customer stage has a
+ * usable map position and fare; unmapped stops are simply not quote candidates.
+ */
+export function hasQuotableOffstageStages(
+  stages: Array<Pick<OffstageStage, "name" | "order" | "lat" | "lng" | "fare">>,
+): boolean {
+  return stages.some((stage) => isQuotableOffstageStage(stage));
 }
 
 function haversineMeters(stage: Pick<OffstageStage, "lat" | "lng">, location: GeoLocation): number {

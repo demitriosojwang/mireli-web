@@ -5,7 +5,7 @@ import { CalculateRoutesCommand, GeoRoutesClient } from "@aws-sdk/client-geo-rou
 import { isLocalDemoEnabled } from "@/lib/runtime-mode";
 import {
   distanceToRouteMeters,
-  hasCompleteOffstageStageLocations,
+  hasQuotableOffstageStages,
   isMombasaCoastLocation,
   nearestOffstageStage,
   OFFSTAGE_ROUTE_CORRIDOR_METERS,
@@ -52,7 +52,7 @@ async function quoteResolvedOffstageLocation(
 ) {
   if (!isOffstageQuoteRouteEnabled(routeId)) throw new OffstageQuoteError("OFFSTAGE_NOT_ENABLED");
   if (!isMombasaCoastLocation(location)) throw new OffstageQuoteError("ADDRESS_NOT_FOUND");
-  if (!hasCompleteOffstageStageLocations(stages)) throw new OffstageQuoteError("OFFSTAGE_NOT_ENABLED");
+  if (!hasQuotableOffstageStages(stages)) throw new OffstageQuoteError("OFFSTAGE_NOT_ENABLED");
 
   const validStages = stages.filter((stage) => stage.order > 0);
   const journeyStage = validStages.find((stage) => stage.id === journeyStageId);
@@ -151,7 +151,7 @@ export async function quoteOffstageAddress(
 ) {
   if (!isOffstageQuoteRouteEnabled(routeId)) throw new OffstageQuoteError("OFFSTAGE_NOT_ENABLED");
 
-  if (!hasCompleteOffstageStageLocations(stages)) throw new OffstageQuoteError("OFFSTAGE_NOT_ENABLED");
+  if (!hasQuotableOffstageStages(stages)) throw new OffstageQuoteError("OFFSTAGE_NOT_ENABLED");
   const validStages = stages.filter((stage) => stage.order > 0);
   const query = address.trim();
   if (query.length < 5 || query.length > 200) throw new OffstageQuoteError("ADDRESS_NOT_FOUND");

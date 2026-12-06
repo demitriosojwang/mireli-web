@@ -160,7 +160,6 @@ export default function Home() {
   // still catchable today; "later" is the classic schedule flow. Uber-style.
   const [pickupMode, setPickupMode] = useState<"now" | "later">("later");
   const [pointCount, setPointCount] = useState(0);
-  const [offstageQuoteRouteIds, setOffstageQuoteRouteIds] = useState<string[]>([]);
   const [bookingFeeAmount, setBookingFeeAmount] = useState(DEFAULT_BOOKING_FEE_AMOUNT);
   const [routesStatus, setRoutesStatus] = useState<CatalogueStatus>("loading");
   const [trips, setTrips] = useState<BookableTrip[] | null>(null);
@@ -288,12 +287,11 @@ export default function Home() {
 
   useEffect(() => {
     const controller = new AbortController();
-    api<{ pointCount: number; offstageQuoteRouteIds?: string[] }>("/api/routes", {
+    api<{ pointCount: number }>("/api/routes", {
       signal: controller.signal,
       timeoutMs: CATALOGUE_TIMEOUT_MS,
     })
       .then((response) => {
-        setOffstageQuoteRouteIds(response.offstageQuoteRouteIds ?? []);
         const nextPointCount = hasPublishedCustomerPoints(response.pointCount) ? response.pointCount : 0;
         setPointCount(nextPointCount);
         setRoutesStatus(nextPointCount ? "ready" : "empty");
@@ -307,7 +305,6 @@ export default function Home() {
       })
       .catch(() => {
         if (controller.signal.aborted) return;
-        setOffstageQuoteRouteIds([]);
         setPointCount(0);
         setRoutesStatus("error");
       });
@@ -803,6 +800,9 @@ export default function Home() {
   const airportPinPicking = !!visibleAirportMap?.onPickCoordinate;
   const airportJourney = airportPinPicking ? undefined : visibleAirportMap?.journey;
   const showJourneyHeader = !airportMode && !sgrPinPicking && journeyStepDone && !!selectedPoint;
+  // Form-first planner: the map only appears after the passenger has chosen a
+  // train and stop (or is actively pinning a location), never on first open.
+  const journeyMapVisible = airportMode || sgrPinPicking || showJourneyHeader;
   const stageName = sgrPrivatePin?.name ?? selectedPoint?.point.name;
   const pickupName = airportJourney?.pickup ?? (direction === "FROM_TERMINUS" ? "Mombasa Terminus" : stageName);
   const dropoffName = airportJourney?.dropoff ?? (direction === "FROM_TERMINUS" ? stageName : "Mombasa Terminus");
@@ -846,6 +846,8 @@ export default function Home() {
     <>
       <MapWorkspace
         map={rideMap}
+        showMap={!sheetOpen && journeyMapVisible}
+        hideHeader={sheetOpen}
         mode={(sgrPinPicking || airportPinPicking) ? "pin" : airportMode ? airportJourney?.status ? "airport-track" : "airport" : showJourneyHeader ? "vehicles" : "plan"}
         preferredSnap={sgrPinPicking || airportPinPicking ? 0 : 1}
         header={
@@ -1417,7 +1419,7 @@ export default function Home() {
                   <button
                     type="button"
                     aria-pressed={homePickup}
-                    disabled={!selectedPoint || (!charter && !offstageQuoteRouteIds.includes(selectedPoint.route.id))}
+                    disabled={!selectedPoint}
                     onClick={() => {
                       if (!homePickup) {
                         setSgrAddress(null);
@@ -1435,9 +1437,7 @@ export default function Home() {
                         ? "Choose a designated stage first"
                         : charter
                           ? "Premium charter · destination price"
-                          : offstageQuoteRouteIds.includes(selectedPoint.route.id)
-                            ? "Shared ride · price uses the location you enter"
-                            : "Address rides are not enabled for this route yet"}
+                          : "Shared ride · price uses the location you enter"}
                     </span>
                   </button>
                 </div>

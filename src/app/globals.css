@@ -451,6 +451,45 @@ body:has([data-map-workspace]) [data-floating-feedback] {
   background: #162f4e;
   box-shadow: 0 0 0 2px #162f4e, 0 2px 5px #10263555;
 }
+/* Form-first mobile planner: until the passenger has chosen a journey (or is
+   pinning a location) the map stays out of the way and the booking form owns
+   the screen, Bolt-style. */
+@media (max-width: 63.999rem) {
+  [data-map-hidden] .journey-map-surface {
+    display: none;
+  }
+
+  [data-map-hidden] .journey-grip {
+    display: none;
+  }
+
+  [data-map-hidden] .journey-sheet {
+    height: calc(100% - var(--journey-header-size));
+    max-height: calc(100% - var(--journey-header-size));
+    border-right-width: 0;
+    border-bottom-width: 0;
+    border-left-width: 0;
+    border-radius: 1rem 1rem 0 0;
+  }
+
+  [data-map-hidden] .journey-sheet-summary {
+    padding-top: .75rem;
+  }
+
+  [data-map-hidden] .journey-sheet:has(.journey-sheet-action) {
+    min-height: 0;
+  }
+
+  [data-chrome-hidden] .journey-floating-header {
+    display: none;
+  }
+
+  [data-chrome-hidden] .journey-sheet {
+    height: 100%;
+    max-height: 100%;
+  }
+}
+
 .journey-sheet:has(.journey-sheet-action) {
   min-height: min(13.5rem, calc(100% - var(--journey-header-size) - .5rem));
 }

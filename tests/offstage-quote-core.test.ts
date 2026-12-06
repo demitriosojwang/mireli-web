@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   hasCompleteOffstageStageLocations,
+  hasQuotableOffstageStages,
   distanceToRouteMeters,
   isOnOffstageRoute,
   isMombasaCoastLocation,
@@ -33,6 +34,15 @@ describe("off-stage quote geospatial checks", () => {
     expect(hasCompleteOffstageStageLocations([stage({ lng: 0 })])).toBe(false);
     expect(hasCompleteOffstageStageLocations([stage({ fare: 0 })])).toBe(false);
     expect(hasCompleteOffstageStageLocations([stage({ order: 0 })])).toBe(false);
+  });
+
+  it("quotes a desired location when at least one customer stage is mapped", () => {
+    const mapped = stage({ id: "stage-mapped" });
+    const unmapped = stage({ id: "stage-unmapped", lat: 0, lng: 0 });
+
+    expect(hasQuotableOffstageStages([mapped, unmapped])).toBe(true);
+    expect(hasQuotableOffstageStages([unmapped])).toBe(false);
+    expect(hasCompleteOffstageStageLocations([mapped, unmapped])).toBe(false);
   });
 
   it("selects the geographically nearest approved customer stage", () => {

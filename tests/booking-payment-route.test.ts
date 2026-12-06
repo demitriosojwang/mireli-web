@@ -127,7 +127,7 @@ describe("booking payment route assignment guard", () => {
     const response = await callPost({ action: "cancel" });
 
     expect(response.status).toBe(409);
-    expect((await response.json()).error).toContain("+254797118292");
+    expect((await response.json()).error).toContain("+254185637976");
     expect(mocks.bookingUpdate).not.toHaveBeenCalled();
   });
 

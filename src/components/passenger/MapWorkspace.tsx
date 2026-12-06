@@ -12,7 +12,7 @@ export function useMapInsets() {
   return useContext(MapInsets);
 }
 
-export function MapWorkspace({ header, map, summary, action, children, mode = "journey", preferredSnap = 1 }: {
+export function MapWorkspace({ header, map, summary, action, children, mode = "journey", preferredSnap = 1, showMap = true, hideHeader = false }: {
   header: ReactNode;
   map: ReactNode;
   summary: ReactNode;
@@ -20,6 +20,10 @@ export function MapWorkspace({ header, map, summary, action, children, mode = "j
   children: ReactNode;
   mode?: string;
   preferredSnap?: Snap;
+  /** Form-first mobile layout: keep the map out of the way until the
+   *  passenger has progressed to a journey or is pinning a location. */
+  showMap?: boolean;
+  hideHeader?: boolean;
 }) {
   const workspace = useRef<HTMLDivElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -86,7 +90,16 @@ export function MapWorkspace({ header, map, summary, action, children, mode = "j
 
   return (
     <MapInsets.Provider value={insets}>
-      <main ref={workspace} data-map-workspace data-sheet-snap={snap} data-sheet-dragging={dragHeight !== undefined ? "" : undefined} className="journey-workspace" style={css}>
+      <main
+        ref={workspace}
+        data-map-workspace
+        data-sheet-snap={snap}
+        data-sheet-dragging={dragHeight !== undefined ? "" : undefined}
+        data-map-hidden={showMap ? undefined : ""}
+        data-chrome-hidden={hideHeader ? "" : undefined}
+        className="journey-workspace"
+        style={css}
+      >
         <div className="journey-map-surface">{map}</div>
         <div ref={top} className="journey-floating-header">{header}</div>
         <section ref={sheet} className="journey-sheet" aria-label="Journey controls">
