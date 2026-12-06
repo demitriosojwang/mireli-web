@@ -484,8 +484,8 @@ export default function Home() {
         vehicleOptionId(trip.vehicle?.cabType ?? "", trip.capacity) !== selectedVehicleOptionId ||
         !trainKey || trip.train?.id !== trainKey || selectedPoint.route.id !== trip.routeId || loading || tripsStatus !== "ready" ||
         !trip.bookable || trip.seatsLeft < (charter ? trip.capacity : seats) || paymentCheckInFlight.current) return;
-    if (homePickup && charter && !sgrAddress) {
-      setBookingStartError("Search for or pin your charter destination first.");
+    if (homePickup && !sgrAddress) {
+      setBookingStartError("Choose your pickup or drop-off location on the map first.");
       return;
     }
     if (homePickup && charter && !charterDestinationStage) {
@@ -536,8 +536,8 @@ export default function Home() {
         charter,
         vehicleCategory: selectedVehicleCategory,
         homePickup,
-        homeAddress: homePickup && charter ? sgrAddress?.address ?? "" : "",
-        homeLocation: homePickup && charter ? sgrAddress : null,
+        homeAddress: homePickup ? sgrAddress?.address ?? "" : "",
+        homeLocation: homePickup ? sgrAddress : null,
         useCredit: preflight.useCredit,
       });
       setSheetOpen(true);
@@ -707,7 +707,7 @@ export default function Home() {
   const showBookingAction = destinationType === "sgr" && bookingCatalogueView === "booking" &&
     journeyStepDone && Boolean(trainKey);
   const canContinue = Boolean(selectedTrip && tripsStatus === "ready" && !loading &&
-    (!homePickup || !charter || (sgrAddress && charterDestinationStage)));
+    (!homePickup || (sgrAddress && (!charter || charterDestinationStage))));
 
   // A changed departure, quantity or address invalidates an in-flight review.
   useLayoutEffect(() => () => paymentCheckInFlight.current?.abort(), [
@@ -794,6 +794,8 @@ export default function Home() {
     return sgrPrivatePin ? [...pins, sgrPrivatePin] : pins;
   }, [mapRouteId, mapStops, sgrPrivatePin]);
   const selectedSgrPin = sgrPrivatePin ?? sgrMapPins.find((stop) => stop.id === selectedPoint?.point.id);
+  const routeStopForPin = homePickup && !charter ? selectedPoint?.point : null;
+  const selectedSgrMapStop = routeStopForPin ?? selectedSgrPin;
   const unmappedStageName = unmappedStops.find((stop) =>
     stop.id === selectedPoint?.point.id && (!mapRouteId || stop.routeId === mapRouteId),
   )?.name;
@@ -821,10 +823,10 @@ export default function Home() {
   const rideMap = (
     <PickupMap
       stops={airportMode ? visibleAirportMap?.stops : sgrMapPins}
-      selectedStopId={airportMode ? visibleAirportMap?.selectedStopId : selectedSgrPin?.id}
+      selectedStopId={airportMode ? visibleAirportMap?.selectedStopId : selectedSgrMapStop?.id}
       live={!airportMode}
       cabCount={eligibleDriverCount ?? 0}
-      fitStops={airportMode ? Boolean(visibleAirportMap?.selectedStopId) : Boolean(selectedSgrPin)}
+      fitStops={airportMode ? Boolean(visibleAirportMap?.selectedStopId) : Boolean(selectedSgrMapStop)}
       fitOverview={!airportMode}
       stageLayout={!airportMode}
       unmappedStageName={airportMode ? undefined : unmappedStageName}
@@ -833,14 +835,18 @@ export default function Home() {
       cabs={visibleAirportMap?.cabs}
       onPickCoordinate={airportMode
         ? visibleAirportMap?.onPickCoordinate
-        : sgrPinPicking && charter && homePickup ? pinSgrAddress : undefined}
+        : sgrPinPicking && homePickup ? pinSgrAddress : undefined}
+      onRejectCoordinate={!airportMode && sgrPinPicking && homePickup && !charter
+        ? () => setBookingStartError("Choose a point on the highlighted route. Shared hail locations must stay on this trip's route.")
+        : undefined}
+      pinMustFollowRoute={!airportMode && sgrPinPicking && homePickup && !charter}
       showOriginMarker={!airportMode}
       showDrivingDirections={!airportMode || Boolean(visibleAirportMap?.routeOrigin && visibleAirportMap?.selectedStopId)}
       reverse={airportMode ? visibleAirportMap?.reverse : direction === "TO_TERMINUS"}
       caption={airportMode ? "Airport transfer map" : "SGR ride map"}
       detail={airportMode
         ? visibleAirportMap?.detail ?? "Search for an airport."
-        : sgrPinPicking ? "Tap the map to pin your charter destination."
+        : sgrPinPicking ? charter ? "Tap the map to pin your charter destination." : "Tap the highlighted route to set your pickup or drop-off."
         : selectedSgrPin?.name ?? unmappedStageName ?? "Choose a stage"}
       heightClassName={airportMode
         ? "h-64 supports-[height:1svh]:h-[clamp(240px,42svh,420px)] lg:h-[min(62vh,540px)]"
@@ -1488,6 +1494,37 @@ export default function Home() {
                         : sgrAddress
                           ? `Destination selected: ${sgrAddress.address}. The premium price uses the nearest configured SGR stage; no distance surcharge is added.`
                           : "Search for a place or pin your destination anywhere on the map."}
+                    </p>
+                  </div>
+                )}
+                {homePickup && !charter && (
+                  <div className="space-y-2 rounded-xl border bg-card p-3">
+                    <p className="text-xs font-semibold">
+                      Choose your {direction === "FROM_TERMINUS" ? "drop-off" : "pickup"} on the route
+                    </p>
+                    <Button
+                      type="button"
+                      variant={sgrPinPicking ? "default" : "outline"}
+                      className="min-h-11 rounded-full"
+                      onClick={() => {
+                        setBookingStartError(null);
+                        flushSync(() => setSgrPinPicking((picking) => !picking));
+                        if (!sgrPinPicking) rideMapPanel.current?.scrollIntoView({ block: "start" });
+                      }}
+                    >
+                      <MapPin className="size-4" aria-hidden />
+                      {sgrPinPicking
+                        ? "Tap the highlighted route"
+                        : sgrAddress
+                          ? "Change location on route"
+                          : `Pin ${direction === "FROM_TERMINUS" ? "drop-off" : "pickup"} on route`}
+                    </Button>
+                    <p role="status" className="text-[11px] leading-relaxed text-muted-foreground">
+                      {sgrPinPicking
+                        ? "The route is loading. Choose a point along the highlighted line; locations away from it are rejected."
+                        : sgrAddress
+                          ? "Location selected on the route. The fare is calculated from the nearest approved stage and the road distance to this pin."
+                          : "Shared hail locations must follow this trip's route. The app calculates the extra distance from the nearest approved stage."}
                     </p>
                   </div>
                 )}

@@ -269,7 +269,7 @@ function BookingSheetContent({
           stageId: draft.stageId,
           homePickup: draft.homePickup,
           homeAddress: draft.homePickup ? homeAddress : undefined,
-          homeLocation: draft.charter && draft.homePickup && addressPlace
+          homeLocation: draft.homePickup && addressPlace
             ? { lat: addressPlace.lat, lng: addressPlace.lng }
             : undefined,
           locationQuoteConsent: offstageShared && locationQuoteConsent,
@@ -488,7 +488,7 @@ function BookingSheetContent({
                         className="mt-0.5"
                       />
                       <span>
-                        Allow Mireli to send this address to Amazon Location to find the place and calculate the road-distance quote. Mireli keeps the selected address with this booking for your driver; generated coordinates are not stored.
+                        Allow Mireli to send your address or map pin to Amazon Location to verify it follows this route and calculate the road-distance quote. The selected address and pin are stored with the booking for your driver.
                       </span>
                     </label>
                   )}
@@ -661,7 +661,7 @@ function BookingSheetContent({
                 </p>
               ) : (
                 <Button variant="accent" className="h-11 w-full" disabled={busy || !draft.stageId || !detailsOk ||
-                  (draft.homePickup && homeAddress.trim().length < 5) || (draft.charter && draft.homePickup && !addressPlace) || (offstageShared && !locationQuoteConsent)} onClick={confirm}>
+                  (draft.homePickup && homeAddress.trim().length < 5) || (draft.homePickup && !addressPlace) || (offstageShared && !locationQuoteConsent)} onClick={confirm}>
                   {busy ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : offstageShared ? (

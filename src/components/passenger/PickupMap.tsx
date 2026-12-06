@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, LocateFixed, MapPin } from "lucide-react";
 import { api } from "@/lib/client";
 import { MAP_STYLE_URL } from "@/lib/map-proxy";
+import { isOnOffstageRoute, OFFSTAGE_ROUTE_CORRIDOR_METERS } from "@/lib/offstage-quote-core";
 
 export type MapPoint = {
   id: string;
@@ -27,6 +28,7 @@ export type RideMapSelection = {
   onSelectStop?: (id: string) => void;
   cabs?: MapCab[];
   onPickCoordinate?: (location: { lat: number; lng: number }) => void;
+  onRejectCoordinate?: () => void;
   detail: string;
   reverse?: boolean;
   routeOrigin?: MapPoint;
@@ -42,6 +44,8 @@ type PickupMapProps = {
   heightClassName?: string;
   caption?: string;
   onPickCoordinate?: (location: { lat: number; lng: number }) => void;
+  onRejectCoordinate?: () => void;
+  pinMustFollowRoute?: boolean;
   detail?: string;
   showLocation?: boolean;
   /** Poll the newest GPS fix of every active pooled cab and glide the markers to it. */
@@ -86,6 +90,8 @@ export default function PickupMap({
   selectedStopId = null,
   onSelectStop,
   onPickCoordinate,
+  onRejectCoordinate,
+  pinMustFollowRoute = false,
   heightClassName = "h-[220px]",
   caption = "Your pickup area",
   detail = "Mombasa Terminus · Miritini",
@@ -106,6 +112,9 @@ export default function PickupMap({
   const locationMarkerRef = useRef<import("maplibre-gl").Marker | null>(null);
   const stopSelectionRef = useRef(onSelectStop);
   const coordinateSelectionRef = useRef(onPickCoordinate);
+  const rejectCoordinateRef = useRef(onRejectCoordinate);
+  const pinMustFollowRouteRef = useRef(pinMustFollowRoute);
+  const routePointsRef = useRef<[number, number][] | null>(null);
   const fitCabRef = useRef<MapCab | undefined>(undefined);
   const stopMarkersRef = useRef<Map<string, import("maplibre-gl").Marker>>(new Map());
   const liveLayerRef = useRef<
@@ -130,7 +139,7 @@ export default function PickupMap({
   const activePreview = preview?.key === routeKey ? preview : null;
   useEffect(() => () => routeRequest.current?.abort(), [routeKey]);
 
-  async function previewRoute() {
+  const previewRoute = useCallback(async () => {
     if (!start || !end || pendingRoute === routeKey) return;
     routeRequest.current?.abort();
     const controller = new AbortController();
@@ -154,7 +163,13 @@ export default function PickupMap({
     } finally {
       if (routeRequest.current === controller) setPendingRoute("");
     }
-  }
+  }, [end, pendingRoute, routeKey, start]);
+
+  useEffect(() => {
+    if (!onPickCoordinate || !pinMustFollowRoute || mapState !== "ready" || !routeKey || activePreview || pendingRoute === routeKey) return;
+    const request = window.setTimeout(() => { void previewRoute(); }, 0);
+    return () => window.clearTimeout(request);
+  }, [activePreview, mapState, onPickCoordinate, pendingRoute, pinMustFollowRoute, previewRoute, routeKey]);
 
   useEffect(() => {
     const node = containerRef.current;
@@ -204,7 +219,17 @@ export default function PickupMap({
         });
         mapRef.current = map;
         map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-        map.on("click", ({ lngLat }) => coordinateSelectionRef.current?.({ lat: lngLat.lat, lng: lngLat.lng }));
+        map.on("click", ({ lngLat }) => {
+          const location = { lat: lngLat.lat, lng: lngLat.lng };
+          if (pinMustFollowRouteRef.current) {
+            const route = routePointsRef.current;
+            if (!route || !isOnOffstageRoute({ latitude: location.lat, longitude: location.lng }, route)) {
+              rejectCoordinateRef.current?.();
+              return;
+            }
+          }
+          coordinateSelectionRef.current?.(location);
+        });
         // The container can be laid out before the map measures it (iOS Safari
         // resizes mid-load); a late ResizeObserver-driven check keeps the canvas
         // from spilling over the footer controls.
@@ -347,7 +372,11 @@ export default function PickupMap({
     return () => { for (const marker of markers) marker.remove(); };
   }, [cabs, mapReady]);
 
-  useEffect(() => { coordinateSelectionRef.current = onPickCoordinate; }, [onPickCoordinate]);
+  useEffect(() => {
+    coordinateSelectionRef.current = onPickCoordinate;
+    rejectCoordinateRef.current = onRejectCoordinate;
+    pinMustFollowRouteRef.current = pinMustFollowRoute;
+  }, [onPickCoordinate, onRejectCoordinate, pinMustFollowRoute]);
   useEffect(() => { stopSelectionRef.current = onSelectStop; }, [onSelectStop]);
 
   // Stop markers are synced in place. The map itself is created once, so the
@@ -433,6 +462,7 @@ export default function PickupMap({
   }, [focusLat, focusLng, mapReady, overviewStops, routeAnchor.lng, routeAnchor.lat, showDrivingDirections, trackedCabId]);
 
   const routePoints = activePreview?.points;
+  useEffect(() => { routePointsRef.current = routePoints ?? null; }, [routePoints]);
   useEffect(() => {
     const map = mapRef.current;
     const maplibregl = maplibreRef.current;
@@ -542,7 +572,27 @@ export default function PickupMap({
       {stageLayout ? (
         <div className="space-y-2 border-t px-3 py-3 sm:px-4">
           {onPickCoordinate ? (
-            <p className="text-sm text-muted-foreground">{detail}</p>
+            <>
+              <p className="text-sm text-muted-foreground">{detail}</p>
+              {pinMustFollowRoute && (
+                <p role="status" className="text-xs text-muted-foreground">
+                  {pendingRoute === routeKey
+                    ? "Loading the selected road route…"
+                    : routePoints
+                      ? `Choose a point within ${OFFSTAGE_ROUTE_CORRIDOR_METERS} metres of the highlighted route.`
+                      : "The route line is required before you can pin this shared ride location."}
+                </p>
+              )}
+              {activePreview?.error && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <span role="alert">{activePreview.error}</span>
+                  <button type="button" onClick={previewRoute} disabled={pendingRoute === routeKey}
+                    className="min-h-11 font-semibold text-primary underline underline-offset-4 disabled:opacity-50">
+                    Retry route
+                  </button>
+                </div>
+              )}
+            </>
           ) : endpoint || unmappedStageName ? (
             <>
               <p className="flex items-start gap-2 text-sm font-semibold">

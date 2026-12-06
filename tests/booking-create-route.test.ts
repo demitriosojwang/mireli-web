@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   expireUnpaidBookingReservations: vi.fn(),
   isOffstageQuoteRouteEnabled: vi.fn(),
   quoteOffstageAddress: vi.fn(),
+  quoteOffstageCoordinate: vi.fn(),
   driverRateLimitUpsert: vi.fn(),
   driverRateLimitDeleteMany: vi.fn(),
 }));
@@ -70,6 +71,7 @@ vi.mock("@/lib/offstage-quote", () => {
   return {
     isOffstageQuoteRouteEnabled: mocks.isOffstageQuoteRouteEnabled,
     quoteOffstageAddress: mocks.quoteOffstageAddress,
+    quoteOffstageCoordinate: mocks.quoteOffstageCoordinate,
     OffstageQuoteError,
   };
 });
@@ -133,6 +135,12 @@ beforeEach(() => {
   mocks.isOffstageQuoteRouteEnabled.mockReturnValue(false);
   mocks.quoteOffstageAddress.mockResolvedValue({
     nearestStage: { id: "stage-nearest", name: "Nyali Centre", order: 1, fare: 400, homeSurcharge: 0, lat: -4.02, lng: 39.71 },
+    location: { latitude: -4.02, longitude: 39.71 },
+    distanceMeters: 6000,
+  });
+  mocks.quoteOffstageCoordinate.mockResolvedValue({
+    nearestStage: { id: "stage-nearest", name: "Nyali Centre", order: 1, fare: 400, homeSurcharge: 0, lat: -4.02, lng: 39.71 },
+    location: { latitude: -4.02, longitude: 39.71 },
     distanceMeters: 6000,
   });
   mocks.driverRateLimitUpsert.mockResolvedValue({ count: 1 });
@@ -387,6 +395,7 @@ describe("booking creation with no driver supply", () => {
     expect(mocks.quoteOffstageAddress).toHaveBeenCalledWith(
       "route-1",
       "12 Green Street, Nyali",
+      "stage-selected",
       expect.any(Array),
       "FROM_TERMINUS",
     );
@@ -399,6 +408,31 @@ describe("booking creation with no driver supply", () => {
         homeSurcharge: 150,
         seats: 1,
       }),
+    }));
+  });
+
+  it("quotes a selected shared-hail map pin against the selected trip route and stores its coordinates", async () => {
+    mocks.isOffstageQuoteRouteEnabled.mockReturnValue(true);
+
+    const response = await POST(request(validBookingBody({
+      stageId: "stage-1",
+      homePickup: true,
+      homeAddress: "Pinned destination on route",
+      homeLocation: { lat: -4.02, lng: 39.71 },
+      locationQuoteConsent: true,
+    })));
+
+    expect(response.status).toBe(409); // The fixture has no assignable driver.
+    expect(mocks.quoteOffstageCoordinate).toHaveBeenCalledWith(
+      "route-1",
+      "stage-1",
+      { latitude: -4.02, longitude: 39.71 },
+      expect.any(Array),
+      "FROM_TERMINUS",
+    );
+    expect(mocks.quoteOffstageAddress).not.toHaveBeenCalled();
+    expect(mocks.bookingCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ homeLat: -4.02, homeLng: 39.71 }),
     }));
   });
 

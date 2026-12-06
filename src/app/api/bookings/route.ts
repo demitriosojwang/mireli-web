@@ -12,11 +12,11 @@ import { attemptBookingTicketEmail } from "@/lib/booking-ticket-email";
 import { calculateCharterFare, calculateCharterPlatformShare, calculateStageCharterDriverFare } from "@/lib/charter-pricing";
 import { calculateCharterVat } from "@/lib/charter-vat";
 import { calculateBookingFeeAmount, calculateSharedFare, calculateSharedOffstageFare } from "@/lib/pricing";
-import { isOffstageQuoteRouteEnabled, OffstageQuoteError, quoteOffstageAddress } from "@/lib/offstage-quote";
+import { isOffstageQuoteRouteEnabled, OffstageQuoteError, quoteOffstageAddress, quoteOffstageCoordinate } from "@/lib/offstage-quote";
 import { getApprovedStageFare } from "@/lib/fare-catalogue";
 import { bookingFeePerUnit, bookingFeeUnits, getStageFareForVehicle, isPerRideVehicle } from "@/lib/vehicle-fares";
 import { vehicleCategoryFromCabType } from "@/lib/vehicle-types";
-import { isValidGeoLocation, nearestConfiguredStage } from "@/lib/offstage-quote-core";
+import { isMombasaCoastLocation, isValidGeoLocation, nearestConfiguredStage, OFFSTAGE_ROUTE_CORRIDOR_METERS } from "@/lib/offstage-quote-core";
 import { expireUnpaidBookingReservations } from "@/lib/unpaid-booking-expiry";
 import { assertPassengerPiiEncryptionReady, encryptPassengerIdNumber } from "@/lib/passenger-pii";
 import { MIRELI_SUPPORT_PHONE_E164 } from "@/lib/support";
@@ -252,6 +252,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Choose a published pickup or drop-off stop." }, { status: 409 });
   }
   let charterDestination: { latitude: number; longitude: number } | null = null;
+  let offstageDestination: { latitude: number; longitude: number } | null = null;
   if (homePickup && (!homeAddress || typeof homeAddress !== "string" || homeAddress.trim().length < 5 || homeAddress.trim().length > 200)) {
     return NextResponse.json({ error: "Enter an address between 5 and 200 characters." }, { status: 400 });
   }
@@ -271,6 +272,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "This SGR route does not have complete configured stage fares and coordinates for address charters yet." }, { status: 409 });
     }
     stage = route.stages.find((candidate) => candidate.id === nearestStage.id) ?? stage;
+  }
+  if (homePickup && !isCharter && homeLocation !== undefined) {
+    const location = typeof homeLocation === "object" && homeLocation !== null
+      ? homeLocation as Record<string, unknown>
+      : null;
+    const latitude = location?.lat;
+    const longitude = location?.lng;
+    if (typeof latitude !== "number" || typeof longitude !== "number" ||
+        !isValidGeoLocation({ latitude, longitude })) {
+      return NextResponse.json({ error: "Choose a valid pickup or drop-off pin on the map." }, { status: 400 });
+    }
+    if (!isMombasaCoastLocation({ latitude, longitude })) {
+      return NextResponse.json({ error: "Choose a pickup or drop-off location in the Mombasa service area." }, { status: 400 });
+    }
+    offstageDestination = { latitude, longitude };
   }
   if (homePickup && !isCharter && locationQuoteConsent !== true) {
     return NextResponse.json({ error: "Agree to the one-time location quote to continue with an off-stage shared ride." }, { status: 400 });
@@ -344,12 +360,10 @@ export async function POST(req: NextRequest) {
       if (await checkOffstageQuoteRateLimit(session.id) === "limited") {
         return NextResponse.json({ error: "Too many address quotes in a short time. Please wait a minute and try again." }, { status: 429 });
       }
-      const quote = await quoteOffstageAddress(
-        route.id,
-        String(homeAddress).trim(),
-        route.stages,
-        direction,
-      );
+      const quote = offstageDestination
+        ? await quoteOffstageCoordinate(route.id, stage.id, offstageDestination, route.stages, direction)
+        : await quoteOffstageAddress(route.id, String(homeAddress).trim(), stage.id, route.stages, direction);
+      offstageDestination = quote.location;
       stage = quote.nearestStage;
       const nearestStageFare = getStageFareForVehicle({
         stageName: stage.name,
@@ -376,6 +390,8 @@ export async function POST(req: NextRequest) {
           ? { status: 409, error: "Off-stage shared rides are not enabled for this route yet. Choose the designated SGR stage." }
           : error.code === "ADDRESS_NOT_FOUND"
             ? { status: 400, error: "We couldn't locate that address in the service area. Check it and try again." }
+            : error.code === "LOCATION_OFF_ROUTE"
+              ? { status: 422, error: `Choose a pickup or drop-off pin within ${OFFSTAGE_ROUTE_CORRIDOR_METERS} metres of the selected SGR route.` }
             : error.code === "NO_DRIVING_ROUTE"
               ? { status: 422, error: "We couldn't find a drivable route from the nearest SGR stage to that address." }
               : { status: 503, error: "We couldn't calculate the distance quote. No booking was created; please try again." };
@@ -514,8 +530,8 @@ export async function POST(req: NextRequest) {
         : stage.name,
       homePickup,
       homeAddress: homePickup ? String(homeAddress).slice(0, 200) : null,
-      homeLat: charterDestination?.latitude ?? null,
-      homeLng: charterDestination?.longitude ?? null,
+      homeLat: charterDestination?.latitude ?? offstageDestination?.latitude ?? null,
+      homeLng: charterDestination?.longitude ?? offstageDestination?.longitude ?? null,
       seats: isCharter ? 1 : tripSeats,
       isCharter,
       charterPricingMode: isCharter ? (homePickup ? "address_premium" : "stage") : null,
