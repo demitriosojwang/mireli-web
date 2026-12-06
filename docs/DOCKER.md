@@ -73,7 +73,6 @@ local defaults except `SESSION_SECRET`, which is marked **REQUIRED**:
 | `MIRELI_APPLY_DATABASE_MIGRATIONS` | `true` (default) applies `prisma/migrations` at container start. |
 | `MIRELI_BOOTSTRAP_PLATFORM_CONFIG` | `true` (default) creates the single operations-settings row on a brand new database, below. |
 | `MIRELI_DEMO_MODE` + `MIRELI_ALLOW_UNSAFE_DEMO` | The prototype boundary, below. |
-| `MIRELI_OFFSTAGE_VERIFIED_ROUTE_IDS` | Comma-separated route IDs allowed to request off-stage shared quotes. Empty by default; only strict production (`MIRELI_DEMO_MODE=false`, `AWS_REGION=eu-north-1`) honors it. |
 | `TZ` | Defaults to `Africa/Nairobi`; statements and trip times use it. |
 | `MPESA_*`, `DRIVER_*`, `AWS_*`, `BREVO_*` | Optional provider credentials — see `.env.docker.example`. |
 
@@ -89,13 +88,13 @@ driver can complete the door-to-door service. The quote uses `(road metres ÷
 the usual KSh 50 Mi-Reli fee per shared seat (KSh 100 per motorbike ride). The full distance surcharge is
 included in the driver's share.
 
-Leave `MIRELI_OFFSTAGE_VERIFIED_ROUTE_IDS` empty until the route's exact stop
-pins have been reviewed and approved. The API fails closed for routes outside
-this list or when running in demo mode. In AWS eu-north-1 the app instance role
-needs only `geo-places:SearchText` and `geo-routes:CalculateRoutes`; the VM
-CloudFormation policy already scopes these actions to the regional default
-provider resources. Confirm the deployed role has the current policy before
-adding reviewed route IDs.
+Off-stage shared quotes are available only in strict production
+(`MIRELI_DEMO_MODE=false`, `AWS_REGION=eu-north-1`) and for active routes whose
+published customer stages all have fares and in-area coordinates. The API
+fails closed when the runtime is in demo mode or the route's configured stage
+data is incomplete. In AWS eu-north-1 the app instance role needs only
+`geo-places:SearchText` and `geo-routes:CalculateRoutes`; the VM CloudFormation
+policy scopes these actions to the regional default provider resources.
 
 PostgreSQL applies its identity settings when `db-data` is first initialized.
 Keep the configured user, database, and password aligned with that volume on

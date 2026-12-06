@@ -22,15 +22,19 @@ export async function GET() {
   const cfg = await getConfigQuick();
   const now = new Date();
 
-  // MpesaTransaction → Booking join is done manually so the route works
-  // regardless of generated-client version.
-  async function attachBookings<T extends { bookingId: string }>(txs: T[]) {
+  // Payment intents can belong to an SGR booking or an airport transfer.
+  async function attachBookings<T extends { bookingId: string | null; airportTransferId: string | null }>(txs: T[]) {
+    const bookingIds = [...new Set(txs.flatMap((t) => t.bookingId ? [t.bookingId] : []))];
+    const transferIds = [...new Set(txs.flatMap((t) => t.airportTransferId ? [t.airportTransferId] : []))];
     const bookings = await db.booking.findMany({
-      where: { id: { in: [...new Set(txs.map((t) => t.bookingId))] } },
+      where: { id: { in: bookingIds } },
       include: { passenger: true },
     });
     const byId = new Map(bookings.map((b) => [b.id, b]));
-    return txs.map((t) => ({ tx: t, booking: byId.get(t.bookingId) }));
+    const transfers = await db.airportTransfer.findMany({ where: { id: { in: transferIds } }, include: { passenger: true } });
+    const transferById = new Map(transfers.map((t) => [t.id, t]));
+    return txs.map((t) => ({ tx: t, booking: t.bookingId ? byId.get(t.bookingId) : undefined,
+      transfer: t.airportTransferId ? transferById.get(t.airportTransferId) : undefined }));
   }
 
   const ambiguousRaw = await db.mpesaTransaction.findMany({
@@ -78,29 +82,29 @@ export async function GET() {
     sweepPendingMinutes: cfg.sweepPendingMinutes,
     counts: { ambiguous: ambiguous.length, stuckRefunds, pendingRefunds, failedPayouts, failedRefunds, failedTx: failedTx.length },
     daily: days,
-    ambiguous: ambiguous.map(({ tx: t, booking }) => ({
+    ambiguous: ambiguous.map(({ tx: t, booking, transfer }) => ({
       id: t.id,
-      code: booking?.code || "?",
-      passenger: booking?.passenger.name || "?",
+      code: booking?.code || (transfer ? `AIR-${transfer.id.slice(-8).toUpperCase()}` : "?"),
+      passenger: booking?.passenger.name || transfer?.passenger.name || "?",
       phone: t.phone,
       amount: t.amount,
       status: t.status,
       ageMinutes: Math.round((now.getTime() - t.createdAt.getTime()) / 60000),
       createdAt: t.createdAt,
     })),
-    failedTransactions: failedTx.map(({ tx: t, booking }) => ({
+    failedTransactions: failedTx.map(({ tx: t, booking, transfer }) => ({
       id: t.id,
-      code: booking?.code || "?",
-      passenger: booking?.passenger.name || "?",
+      code: booking?.code || (transfer ? `AIR-${transfer.id.slice(-8).toUpperCase()}` : "?"),
+      passenger: booking?.passenger.name || transfer?.passenger.name || "?",
       amount: t.amount,
       result: t.resultCode,
       desc: t.resultDesc,
       createdAt: t.createdAt,
     })),
-    recentConfirmed: recentlyConfirmed.map(({ tx: t, booking }) => ({
+    recentConfirmed: recentlyConfirmed.map(({ tx: t, booking, transfer }) => ({
       id: t.id,
-      code: booking?.code || "?",
-      passenger: booking?.passenger.name || "?",
+      code: booking?.code || (transfer ? `AIR-${transfer.id.slice(-8).toUpperCase()}` : "?"),
+      passenger: booking?.passenger.name || transfer?.passenger.name || "?",
       amount: t.amount,
       receipt: t.mpesaReceipt,
       confirmedAt: t.confirmedAt,
@@ -132,13 +136,13 @@ export async function POST(req: NextRequest) {
     // a webhook that never arrived even though the customer PAID. The sweep
     // then recovers it via the Transaction Status API.
     const tx = await db.mpesaTransaction.findFirst({
-      where: { status: "stk_push_sent" },
+      where: { status: "stk_push_sent", bookingId: { not: "" } },
       orderBy: { createdAt: "asc" },
     });
     if (!tx) {
       return NextResponse.json({ error: "No unverified M-Pesa prompts right now. Ask a passenger to start a payment first." }, { status: 400 });
     }
-    const booking = await db.booking.findUnique({ where: { id: tx.bookingId } });
+    const booking = tx.bookingId ? await db.booking.findUnique({ where: { id: tx.bookingId } }) : null;
     const marked = await casUpdateMany(
       "mpesaTransaction",
       { id: tx.id },

@@ -22,6 +22,7 @@ export async function GET(req: NextRequest) {
       booking: {
         include: { passenger: true, trip: { include: { driver: true, route: true } } },
       },
+      airportTransfer: { include: { passenger: true, driver: true } },
     },
   });
 
@@ -38,11 +39,11 @@ export async function GET(req: NextRequest) {
     totals,
     entries: entries.map((e) => ({
       id: e.id,
-      bookingCode: e.booking.code,
-      passenger: e.booking.passenger.name,
-      phone: e.booking.passenger.phone,
-      route: e.booking.trip?.route?.name || null,
-      driver: e.booking.trip?.driver?.name || null,
+      bookingCode: e.booking?.code || `AIR-${e.airportTransfer?.id.slice(-8).toUpperCase() || "TRANSFER"}`,
+      passenger: e.booking?.passenger.name || e.airportTransfer?.passenger.name || "Airport passenger",
+      phone: e.booking?.passenger.phone || e.airportTransfer?.contactPhone || "",
+      route: e.booking?.trip?.route?.name || (e.airportTransfer ? "Airport transfer" : null),
+      driver: e.booking?.trip?.driver?.name || e.airportTransfer?.driver?.name || null,
       totalAmount: e.totalAmount,
       cashAmount: e.cashAmount,
       creditApplied: e.creditApplied,

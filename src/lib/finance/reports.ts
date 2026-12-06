@@ -140,7 +140,7 @@ export async function financeReconciliation() {
     }),
     db.driverWallet.findMany({ select: { driverId: true, availableMinor: true, reservedMinor: true, updatedAt: true } }),
     db.ledgerEntry.findMany({
-      where: { status: { in: ["held", "driver_payable"] } },
+      where: { status: { in: ["held", "driver_payable"] }, bookingId: { not: null } },
       select: { id: true, bookingId: true, status: true, totalAmount: true, createdAt: true },
       take: 1000,
       orderBy: { createdAt: "desc" },
@@ -190,12 +190,12 @@ export async function financeReconciliation() {
 
   const posted = legacyEntries.length
     ? await db.journalEntry.findMany({
-        where: { kind: "collection", bookingId: { in: legacyEntries.map((entry) => entry.bookingId) } },
+        where: { kind: "collection", bookingId: { in: legacyEntries.flatMap((entry) => entry.bookingId ? [entry.bookingId] : []) } },
         select: { bookingId: true },
       })
     : [];
-  const postedBookings = new Set(posted.map((entry) => entry.bookingId));
-  const unpostedCollections = legacyEntries.filter((entry) => !postedBookings.has(entry.bookingId));
+  const postedBookings = new Set(posted.flatMap((entry) => entry.bookingId ? [entry.bookingId] : []));
+  const unpostedCollections = legacyEntries.filter((entry) => !!entry.bookingId && !postedBookings.has(entry.bookingId));
 
   return {
     generatedAt: new Date().toISOString(),

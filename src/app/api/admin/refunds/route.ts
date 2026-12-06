@@ -14,6 +14,7 @@ export async function GET() {
     take: 200,
     include: {
       booking: { include: { passenger: true } },
+      airportTransfer: { include: { passenger: true } },
       ledgerEntry: true,
       attempts: { orderBy: { createdAt: "desc" }, take: 1 },
     },
@@ -22,8 +23,8 @@ export async function GET() {
   return NextResponse.json({
     refunds: refunds.map((r) => ({
       id: r.id,
-      code: r.booking.code,
-      passenger: r.booking.passenger.name,
+      code: r.booking?.code || `AIR-${r.airportTransfer?.id.slice(-8).toUpperCase() || "TRANSFER"}`,
+      passenger: r.booking?.passenger.name || r.airportTransfer?.passenger.name || "Airport passenger",
       amount: r.amount,
       creditRestored: r.creditRestored,
       commissionReversed: r.commissionReversed,
@@ -51,7 +52,7 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
   const refund = await db.refundRecord.findUnique({
     where: { id: body.id },
-    include: { booking: { include: { passenger: true } }, ledgerEntry: true },
+    include: { booking: { include: { passenger: true } }, airportTransfer: true, ledgerEntry: true },
   });
   if (!refund) return NextResponse.json({ error: "Refund not found" }, { status: 404 });
   if (refund.status === "completed") return NextResponse.json({ error: "Refund already completed" }, { status: 400 });

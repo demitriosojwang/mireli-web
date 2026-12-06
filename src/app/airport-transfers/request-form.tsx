@@ -9,6 +9,8 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { nairobiToday } from "@/lib/nairobi-time";
 import { api, useMe } from "@/lib/client";
+import { PaySheet } from "@/components/pay-sheet";
+import { ksh } from "@/lib/format";
 
 const AIRPORTS = {
   mba: "Moi International Airport",
@@ -29,6 +31,7 @@ type TransferDraft = {
   date: string;
   time: string;
   passengers: number;
+  vehicleCapacity: number;
   flight: string;
   bags: string;
   pickupNote?: string;
@@ -44,6 +47,9 @@ type AirportRequest = {
   address: string;
   pickupAt: string;
   status: string;
+  passengers: number;
+  vehicleCapacity: number;
+  fareAmount: number;
   driver: { name: string; plate: string; phone: string | null } | null;
   navigation?: TrackedTransfer["navigation"];
   position?: TrackedTransfer["position"];
@@ -63,6 +69,7 @@ export type TrackedTransfer = {
 };
 
 const REQUEST_STATUS: Record<string, string> = {
+  awaiting_payment: "Payment due",
   requested: "Awaiting driver acceptance",
   confirmed: "Confirmed",
   in_progress: "On the road",
@@ -103,6 +110,7 @@ export default function AirportRequestForm({
   const [statusError, setStatusError] = useState("");
   const [requests, setRequests] = useState<AirportRequest[]>([]);
   const [saving, setSaving] = useState(false);
+  const [payingTransfer, setPayingTransfer] = useState<AirportRequest | null>(null);
   const [trackedId, setTrackedId] = useState<string | null>(null);
   const tracked = requests.find((request) => request.id === trackedId);
   const closeTracking = useCallback(() => setTrackedId(null), []);
@@ -132,13 +140,15 @@ export default function AirportRequestForm({
         const raw = sessionStorage.getItem(TRANSFER_DRAFT_KEY);
         if (!raw) return;
         sessionStorage.removeItem(TRANSFER_DRAFT_KEY);
-        const saved = JSON.parse(raw) as TransferDraft;
+        const savedDraft = JSON.parse(raw) as TransferDraft;
+        const saved = { ...savedDraft, vehicleCapacity: savedDraft.vehicleCapacity ?? 4 };
         if ((saved.airport !== "mba" && saved.airport !== "uka") ||
             (saved.direction !== "from" && saved.direction !== "to") ||
             typeof saved.address !== "string" || typeof saved.date !== "string" ||
             typeof saved.time !== "string" || !Number.isInteger(saved.passengers) ||
             saved.passengers < 1 || saved.passengers > 99 || typeof saved.flight !== "string" ||
-            typeof saved.bags !== "string" || !Number.isFinite(Date.parse(`${saved.date}T${saved.time}:00+03:00`))) return;
+            typeof saved.bags !== "string" || ![4, 6, 10, 11].includes(saved.vehicleCapacity) ||
+            saved.passengers > saved.vehicleCapacity || !Number.isFinite(Date.parse(`${saved.date}T${saved.time}:00+03:00`))) return;
         onAirportChange(saved.airport);
         onDirectionChange(saved.direction);
         setAddress(saved.address);
@@ -191,11 +201,22 @@ export default function AirportRequestForm({
         setError("Add an address and choose a pickup date and time in the future.");
         return;
       }
+      const passengers = Number(fields.get("passengers"));
+      const vehicleCapacity = Number(fields.get("vehicleCapacity"));
+      if (![4, 6, 10, 11].includes(vehicleCapacity) || passengers < 1 || passengers > vehicleCapacity) {
+        setError("Choose a vehicle that can carry everyone in your group.");
+        return;
+      }
+      if (!isTransferPin(place)) {
+        setError("Select the address from the search results or set its pin on the map to calculate the fare.");
+        return;
+      }
       setError("");
       requestKey.current = null;
       setReview({
         airport, direction, address: address.trim(), date, time,
-        passengers: Number(fields.get("passengers")),
+        passengers,
+        vehicleCapacity,
         flight: String(fields.get("flight") ?? "").trim(),
         bags: String(fields.get("bags") ?? "").trim(),
         pickupNote: String(fields.get("pickupNote") ?? "").trim(),
@@ -220,6 +241,7 @@ export default function AirportRequestForm({
       requestKey.current = null;
       requestRevision.current++;
       setRequests(previous => [transfer, ...previous.filter(item => item.id !== transfer.id)]);
+      setPayingTransfer(transfer);
       setReview(null);
       setEditing(true);
       setAddress("");
@@ -281,6 +303,7 @@ export default function AirportRequestForm({
             <article key={request.id} className="grid gap-2 rounded-xl border p-3 text-sm">
               <h3 className="font-semibold">{request.direction === "from" ? "From " : "To "}{AIRPORTS[request.airport]}</h3>
               <p>{request.address} · {pickupFormat.format(new Date(request.pickupAt))} EAT</p>
+              {request.fareAmount > 0 && <p className="font-semibold">{ksh(request.fareAmount)} due</p>}
               <p role="status" className="text-muted-foreground">
                 {missed ? "Pickup time passed" : request.status === "confirmed" && request.navigation?.arrivedAt ? "Driver arrived at pickup" : REQUEST_STATUS[request.status]}
               </p>
@@ -300,7 +323,10 @@ export default function AirportRequestForm({
               {request.driver && <p>{request.driver.name} · {request.driver.plate}
                 {request.driver.phone && <> · <a className="underline" href={`tel:${request.driver.phone}`}>Call driver</a></>}
               </p>}
-              {["requested", "confirmed"].includes(request.status) && (
+              {request.status === "awaiting_payment" && (
+                <Button disabled={saving} className="justify-self-start" onClick={() => setPayingTransfer(request)}>Pay {ksh(request.fareAmount)}</Button>
+              )}
+              {["awaiting_payment", "requested", "confirmed"].includes(request.status) && (
                 <Button variant="outline" className="justify-self-start" disabled={saving} onClick={() => void cancelRequest(request)}>Cancel transfer</Button>
               )}
             </article>
@@ -319,7 +345,7 @@ export default function AirportRequestForm({
             <div><dt className="text-xs text-muted-foreground">Drop-off</dt><dd>{fromAirport ? shownReview.address : airportName}</dd></div>
             {shownReview.pickupNote && <div><dt className="text-xs text-muted-foreground">Pickup instructions</dt><dd>{shownReview.pickupNote}</dd></div>}
             <div><dt className="text-xs text-muted-foreground">Pickup time</dt>
-              <dd>{pickupFormat.format(new Date(`${shownReview.date}T${shownReview.time}:00+03:00`))} EAT · {shownReview.passengers} {shownReview.passengers === 1 ? "passenger" : "passengers"}</dd>
+              <dd>{pickupFormat.format(new Date(`${shownReview.date}T${shownReview.time}:00+03:00`))} EAT · {shownReview.passengers} {shownReview.passengers === 1 ? "passenger" : "passengers"} · {shownReview.vehicleCapacity}-seat vehicle</dd>
             </div>
           </dl>
           <button type="button" disabled={saving} className="inline-flex min-h-11 items-center gap-2 justify-self-start text-sm font-semibold text-primary disabled:opacity-50" onClick={() => {
@@ -337,7 +363,7 @@ export default function AirportRequestForm({
             <input name="contactPhone" type="tel" required maxLength={30} className={input} autoComplete="tel" />
           </label>}
           {loading || passengerId
-            ? <Button type="submit" disabled={loading || saving || hasAirportDrivers === false} className="min-h-12 w-full rounded-full">{saving ? "Sending…" : "Request transfer"}</Button>
+            ? <Button type="submit" disabled={loading || saving || hasAirportDrivers === false} className="min-h-12 w-full rounded-full">{saving ? "Preparing payment…" : "Continue to payment"}</Button>
             : <Button asChild className="min-h-12 w-full rounded-full">
               <Link href="/login?next=%2F%3Ftype%3Dairport" onNavigate={() => {
                 try { sessionStorage.setItem(TRANSFER_DRAFT_KEY, JSON.stringify(shownReview)); } catch { /* Draft storage is optional. */ }
@@ -424,7 +450,13 @@ export default function AirportRequestForm({
               <div className="grid grid-cols-2 gap-3">
                 <label className="min-w-0 text-sm font-medium">Pickup date<input name="date" type="date" min={nairobiToday()} required defaultValue={review?.date} className={input} /></label>
                 <label className="min-w-0 text-sm font-medium">Pickup time (EAT)<input name="time" type="time" required defaultValue={review?.time} className={input} /></label>
-                <label className="min-w-0 text-sm font-medium">Passengers<input name="passengers" type="number" required min={1} max={99} defaultValue={review?.passengers ?? 1} className={input} /></label>
+                <label className="min-w-0 text-sm font-medium">Vehicle size<select name="vehicleCapacity" defaultValue={review?.vehicleCapacity ?? 4} className={input}>
+                  <option value={4}>4-seat cab · KSh 150/km</option>
+                  <option value={6}>6-seat cab · KSh 216/km</option>
+                  <option value={10}>10-seat cab · KSh 216/km</option>
+                  <option value={11}>11-seat cab · KSh 216/km</option>
+                </select></label>
+                <label className="min-w-0 text-sm font-medium">Passengers<input name="passengers" type="number" required min={1} max={11} defaultValue={review?.passengers ?? 1} className={input} /></label>
               </div>
               <details className="border-y py-3">
                 <summary className="cursor-pointer text-sm font-medium">Add flight or luggage details</summary>
@@ -440,6 +472,22 @@ export default function AirportRequestForm({
       )}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </form>
+    {payingTransfer && (
+      <PaySheet
+        open
+        onClose={() => setPayingTransfer(null)}
+        paymentEndpoint={`/api/airport-transfers/${payingTransfer.id}`}
+        allowPaybill={false}
+        serviceLabel="airport transfer"
+        paymentCompleteDescription="Payment received. Your request is now available to airport drivers; we’ll update you when a driver accepts it. Mireli settles the driver after the transfer is complete."
+        booking={{
+          id: payingTransfer.id,
+          code: `AIR-${payingTransfer.id.slice(-8).toUpperCase()}`,
+          cashDue: payingTransfer.fareAmount,
+        }}
+        onPaid={() => { void refreshRequests(); }}
+      />
+    )}
     </div>
     </>
   );

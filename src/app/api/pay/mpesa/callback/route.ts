@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { confirmBookingPayment } from "@/lib/money";
+import { confirmAirportTransferPayment, confirmBookingPayment } from "@/lib/money";
 import { isPaymentIntentId, RESULT_CODES, verifyCallbackToken } from "@/lib/daraja";
 import { casUpdateMany, MPESA_MACHINE } from "@/lib/state-machines";
 
@@ -90,10 +90,12 @@ export async function POST(req: NextRequest) {
         },
       );
       if (won === 0) return accepted; // raced: another callback already settled it
-      await confirmBookingPayment(tx.bookingId, {
+      const payment = {
         receipt: receipt || tx.mpesaReceipt || tx.checkoutRequestId,
         checkoutRequestId: tx.checkoutRequestId,
-      });
+      };
+      if (tx.bookingId) await confirmBookingPayment(tx.bookingId, payment);
+      else if (tx.airportTransferId) await confirmAirportTransferPayment(tx.airportTransferId, payment);
       await audit({
         actorId: "system",
         actorName: "Daraja Webhook",

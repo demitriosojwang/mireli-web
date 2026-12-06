@@ -47,7 +47,7 @@ export async function GET() {
   // Alerts / exceptions
   const stuckRefunds = await db.refundRecord.findMany({
     where: { stuckFlaggedAt: { not: null } },
-    include: { booking: true },
+    include: { booking: true, airportTransfer: true },
   });
   const failedPayouts = await db.payoutRecord.findMany({
     where: { status: "failed" },
@@ -55,7 +55,7 @@ export async function GET() {
   });
   const failedRefunds = await db.refundRecord.findMany({
     where: { status: "failed" },
-    include: { booking: true },
+    include: { booking: true, airportTransfer: true },
   });
   const ambiguousTx = await db.mpesaTransaction.findMany({
     where: { status: { in: ["stk_push_sent", "pending", "ambiguous"] } },
@@ -72,13 +72,13 @@ export async function GET() {
     },
     orderBy: { createdAt: "desc" },
     take: 50,
-    include: { booking: true },
+    include: { booking: true, airportTransfer: true },
   });
   const paybillMismatches = await db.mpesaTransaction.findMany({
     where: { status: "failed", merchantRequestId: { startsWith: "c2b-" } },
     orderBy: { createdAt: "desc" },
     take: 50,
-    include: { booking: true },
+    include: { booking: true, airportTransfer: true },
   });
   const unallocated = await db.booking.findMany({
     where: {
@@ -121,21 +121,21 @@ export async function GET() {
       .filter((p) => p.status === "queued")
       .reduce((s, p) => s + p.netPayoutAmount, 0),
     alerts: {
-      stuckRefunds: stuckRefunds.map((r) => ({ id: r.id, code: r.booking.code, amount: r.amount, flaggedAt: r.stuckFlaggedAt })),
+      stuckRefunds: stuckRefunds.map((r) => ({ id: r.id, code: r.booking?.code || `AIR-${r.airportTransfer?.id.slice(-8).toUpperCase() || "TRANSFER"}`, amount: r.amount, flaggedAt: r.stuckFlaggedAt })),
       failedPayouts: failedPayouts.map((p) => ({ id: p.id, driver: p.driver.name, amount: p.netPayoutAmount, reason: p.failureReason })),
-      failedRefunds: failedRefunds.map((r) => ({ id: r.id, code: r.booking.code, amount: r.amount, reason: r.failureReason })),
+      failedRefunds: failedRefunds.map((r) => ({ id: r.id, code: r.booking?.code || `AIR-${r.airportTransfer?.id.slice(-8).toUpperCase() || "TRANSFER"}`, amount: r.amount, reason: r.failureReason })),
       ambiguousPayments: ambiguousTx.length,
       closedBookingCaptures: closedBookingCaptures.map((tx) => ({
         id: tx.id,
-        code: tx.booking.code,
+        code: tx.booking?.code || `AIR-${tx.airportTransfer?.id.slice(-8).toUpperCase() || "TRANSFER"}`,
         amount: tx.amount,
-        status: tx.booking.status,
+        status: tx.booking?.status || tx.airportTransfer?.status || "unknown",
       })),
       paybillMismatches: paybillMismatches.map((tx) => ({
         id: tx.id,
-        code: tx.booking.code,
+        code: tx.booking?.code || `AIR-${tx.airportTransfer?.id.slice(-8).toUpperCase() || "TRANSFER"}`,
         received: tx.amount,
-        expected: tx.booking.cashDue,
+        expected: tx.booking?.cashDue ?? tx.airportTransfer?.fareAmount ?? tx.amount,
       })),
       paymentAssignmentReviews,
       unallocatedBookings: unallocated.length,

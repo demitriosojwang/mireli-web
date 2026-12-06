@@ -18,6 +18,9 @@ const MOMBASA_COAST_BOUNDS = {
   maxLng: 40.5,
 } as const;
 
+/** Map pins may sit slightly beside a road centerline while still being on route. */
+export const OFFSTAGE_ROUTE_CORRIDOR_METERS = 500;
+
 export function isMombasaCoastLocation(location: GeoLocation): boolean {
   return isValidGeoLocation(location) &&
     location.latitude >= MOMBASA_COAST_BOUNDS.minLat && location.latitude <= MOMBASA_COAST_BOUNDS.maxLat &&
@@ -49,6 +52,49 @@ function haversineMeters(stage: Pick<OffstageStage, "lat" | "lng">, location: Ge
   const haversine = Math.sin(dLat / 2) ** 2 + Math.cos(startLat) * Math.cos(endLat) * Math.sin(dLng / 2) ** 2;
   const bounded = Math.min(1, Math.max(0, haversine));
   return 6_371_000 * 2 * Math.atan2(Math.sqrt(bounded), Math.sqrt(1 - bounded));
+}
+
+/** Shortest distance from a coastal point to a route line, in meters. */
+export function distanceToRouteMeters(
+  location: GeoLocation,
+  route: readonly (readonly [number, number])[],
+): number {
+  if (!isMombasaCoastLocation(location) || route.length < 2 || route.length > 16_000) return Number.POSITIVE_INFINITY;
+  if (!route.every(([longitude, latitude]) =>
+    Number.isFinite(longitude) && Number.isFinite(latitude) &&
+    longitude >= -180 && longitude <= 180 && latitude >= -90 && latitude <= 90)) {
+    return Number.POSITIVE_INFINITY;
+  }
+
+  const earthRadius = 6_371_000;
+  const radians = (degrees: number) => degrees * Math.PI / 180;
+  const longitudeScale = Math.cos(radians(location.latitude));
+  const project = (longitude: number, latitude: number) => ({
+    x: earthRadius * radians(longitude) * longitudeScale,
+    y: earthRadius * radians(latitude),
+  });
+  const pin = project(location.longitude, location.latitude);
+  let minimum = Number.POSITIVE_INFINITY;
+
+  for (let index = 1; index < route.length; index += 1) {
+    const start = project(route[index - 1][0], route[index - 1][1]);
+    const end = project(route[index][0], route[index][1]);
+    const segmentX = end.x - start.x;
+    const segmentY = end.y - start.y;
+    const segmentLengthSquared = segmentX * segmentX + segmentY * segmentY;
+    const projection = segmentLengthSquared === 0
+      ? 0
+      : Math.max(0, Math.min(1, ((pin.x - start.x) * segmentX + (pin.y - start.y) * segmentY) / segmentLengthSquared));
+    const deltaX = pin.x - (start.x + projection * segmentX);
+    const deltaY = pin.y - (start.y + projection * segmentY);
+    minimum = Math.min(minimum, Math.hypot(deltaX, deltaY));
+  }
+
+  return minimum;
+}
+
+export function isOnOffstageRoute(location: GeoLocation, route: readonly (readonly [number, number])[]): boolean {
+  return distanceToRouteMeters(location, route) <= OFFSTAGE_ROUTE_CORRIDOR_METERS;
 }
 
 /** Match any valid destination pin to a configured route stage for its fare. */

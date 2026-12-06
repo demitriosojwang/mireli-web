@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { getEnabledOffstageQuoteRouteIds, hasCompleteOffstageStageLocations } from "@/lib/offstage-quote";
+import { hasCompleteOffstageStageLocations, isOffstageQuoteServiceEnabled } from "@/lib/offstage-quote";
 
 function logCatalogueDatabaseError(operation: string, error: unknown) {
   const code =
@@ -24,10 +24,9 @@ export async function GET() {
         route: { is: { active: true } },
       },
     });
-    const configuredOffstageRouteIds = getEnabledOffstageQuoteRouteIds();
-    const routes = configuredOffstageRouteIds.length
+    const routes = isOffstageQuoteServiceEnabled()
       ? await db.route.findMany({
-          where: { id: { in: configuredOffstageRouteIds }, active: true },
+          where: { active: true },
           select: {
             id: true,
             stages: {

@@ -30,9 +30,9 @@ import { ksh, fmtTime } from "@/lib/format";
 import { MIRELI_SUPPORT_PHONE_LOCAL, MIRELI_SUPPORT_WHATSAPP_NUMBER } from "@/lib/support";
 import { DEFAULT_FULL_REFUND_CUTOFF_MINUTES, describeCancellationCutoff } from "@/lib/cancellation-policy";
 import { NATIONALITIES, DEFAULT_NATIONALITY } from "@/lib/nationalities";
-import { calculateSharedFare, calculateSharedSeatFare, DEFAULT_BOOKING_FEE_AMOUNT } from "@/lib/pricing";
+import { calculateSharedFare, DEFAULT_BOOKING_FEE_AMOUNT } from "@/lib/pricing";
 import { calculateCharterFare, calculateStageCharterDriverFare } from "@/lib/charter-pricing";
-import { calculateCharterVat, calculateIncludedVat } from "@/lib/charter-vat";
+import { calculateCharterVat } from "@/lib/charter-vat";
 import { calculateVehicleBookingFee, isPerRideVehicle } from "@/lib/vehicle-fares";
 import type { VehicleCategory } from "@/lib/vehicle-types";
 import { Crown, Home, Loader2, MapPin, Ticket as TicketIcon, TrainFront, Plane, UserRound, AlarmClock, LogIn } from "lucide-react";
@@ -237,13 +237,7 @@ function BookingSheetContent({
       : calculateSharedFare(stage.fare, trip.capacity, draft?.seats || 1))
     : 0;
   const stageCharter = !!draft?.charter && !draft.homePickup;
-  const vatInclusive = !!draft && !trip?.shuttle &&
-    ((isPerRideVehicle(draft.vehicleCategory) && !draft.charter) || stageCharter);
-  const vatAmount = draft?.charter
-    ? draft.homePickup ? calculateCharterVat(fare) : calculateIncludedVat(fare)
-    : vatInclusive
-      ? calculateIncludedVat(fare)
-      : 0;
+  const vatAmount = draft?.charter && draft.homePickup ? calculateCharterVat(fare) : 0;
   const bookingFeePerSeat = trip?.platformFeeAmount ?? DEFAULT_BOOKING_FEE_AMOUNT;
   const platformFeeAmount = trip
     ? stageCharter
@@ -275,7 +269,7 @@ function BookingSheetContent({
           stageId: draft.stageId,
           homePickup: draft.homePickup,
           homeAddress: draft.homePickup ? homeAddress : undefined,
-          homeLocation: draft.charter && draft.homePickup && addressPlace
+          homeLocation: draft.homePickup && addressPlace
             ? { lat: addressPlace.lat, lng: addressPlace.lng }
             : undefined,
           locationQuoteConsent: offstageShared && locationQuoteConsent,
@@ -347,34 +341,11 @@ function BookingSheetContent({
               </div>
               <div className="shrink-0 text-right">
                 <div className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                  {offstageShared ? "Address quote" : isCharter ? "Total fare" : draft.seats > 1 ? `${draft.seats} seats` : "Fare"}
+                  Amount to pay
                 </div>
                 <div className="text-lg font-bold tabular-nums text-primary">
-                  {offstageShared ? "Shown before payment" : ksh(total)}
+                  {offstageShared ? "Quoted before payment" : ksh(cashDue)}
                 </div>
-                <div className="text-[10px] text-muted-foreground">
-                  {offstageShared
-                    ? "Nearest-stage fare + road distance + Mireli fee"
-                    : isCharter
-                    ? draft.homePickup
-                      ? `${ksh(platformFeeAmount)} fee included in the address-charter share`
-                      : `${ksh(platformFeeAmount)} Mi-Reli fee for the cab; VAT withheld from driver fare`
-                    : vatInclusive
-                      ? "KSh 100 Mi-Reli fee per ride"
-                    : `${ksh(bookingFeePerSeat)} × ${draft.seats} seat${draft.seats === 1 ? "" : "s"} Mireli fee`}
-                </div>
-                {isCharter && (
-                  <div className="text-[10px] text-muted-foreground">
-                    {draft.homePickup
-                      ? `${trip.capacity} seats × (${ksh(stage?.fare || 0)} stage fare + KSh 100 address uplift)`
-                      : `${trip.capacity} seats × (${ksh(stage?.fare || 0)} driver fare + KSh 50 Mi-Reli fee)`}
-                  </div>
-                )}
-                {!isCharter && draft.seats > 1 && (
-                  <div className="text-[10px] text-muted-foreground">
-                    {draft.seats} × {ksh(stage ? calculateSharedSeatFare(stage.fare, trip.capacity) : 0)}
-                  </div>
-                )}
               </div>
             </div>
           </SheetHeader>
@@ -395,77 +366,16 @@ function BookingSheetContent({
                     ? "We received payment but need to confirm your driver assignment. Contact Mireli support using the details below; please do not pay again."
                     : created.cashDue > 0
                     ? created.offstageQuote
-                      ? `Karibu ${created.passengerName?.split(" ")[0] || ""} — review the distance quote below, then continue to M-Pesa. We assign your driver and vehicle after payment.`
+                      ? `Karibu ${created.passengerName?.split(" ")[0] || ""} — review the amount due below, then continue to M-Pesa. We assign your driver and vehicle after payment.`
                       : `Karibu ${created.passengerName?.split(" ")[0] || ""} — complete the M-Pesa payment to confirm. We assign your driver and vehicle after payment, then send your ticket.`
                     : `Karibu ${created.passengerName?.split(" ")[0] || ""} — fully covered by your travel credit, your seat is confirmed.`}
                 </p>
               </div>
               <div className="rounded-lg border bg-muted/40 p-3 text-sm [font-variant-numeric:tabular-nums]">
-                {created.offstageQuote && (
-                  <>
-                    <div className="flex justify-between gap-3">
-                      <span className="text-muted-foreground">Nearest approved SGR stage</span>
-                      <span className="text-right font-medium">{created.offstageQuote.nearestStageName}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Stage fare · {created.seats} seat{created.seats === 1 ? "" : "s"}</span>
-                      <span className="font-medium">{ksh(created.baseFareAmount)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Road distance</span>
-                      <span className="font-medium">{(created.offstageQuote.distanceMeters / 1000).toFixed(1)} km</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">
-                        Distance surcharge · {ksh(created.offstageQuote.surchargePerSeat)} × {created.seats}
-                      </span>
-                      <span className="font-medium">{ksh(created.homeSurcharge)}</span>
-                    </div>
-                  </>
-                )}
-                {!created.offstageQuote && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">{created.isCharter ? draft?.homePickup ? "Address charter fare" : "Driver fare total" : "Driver fare"}</span>
-                    <span className="font-medium">{ksh(created.baseFareAmount)}</span>
-                  </div>
-                )}
-                <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>{created.isCharter
-                    ? draft?.homePickup ? "Mi-Reli fee (inside address-charter share)" : `Mi-Reli fee × ${trip?.capacity ?? 0} cab seats`
-                    : created.vatInclusive ? "Mi-Reli fee per ride" : "Mi-Reli fee"}</span>
-                  <span>{ksh(created.platformFeeAmount)}</span>
-                </div>
-                {created.vatAmount > 0 && (
-                  <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>{created.isCharter && !draft?.homePickup
-                      ? "VAT withheld from driver fare; not added to passenger total"
-                      : created.vatInclusive ? "VAT included in ride fare" : "VAT · 16% added on top"}</span>
-                    <span>{ksh(created.vatAmount)}</span>
-                  </div>
-                )}
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">Total before credit</span>
-                  <span className="font-medium">{ksh(created.fareAmount)}</span>
-                </div>
-                {created.offstageQuote && (
-                  <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>Driver share after trip</span>
-                    <span>{ksh(created.baseFareAmount + created.homeSurcharge)}</span>
-                  </div>
-                )}
-                {created.creditApplied > 0 && (
-                  <div className="flex justify-between text-emerald-700">
-                    <span>Paid with credit</span>
-                    <span>−{ksh(created.creditApplied)}</span>
-                  </div>
-                )}
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">M-Pesa</span>
+                  <span className="font-medium">Amount to pay now</span>
                   <span className="font-medium">{ksh(created.cashDue)}</span>
                 </div>
-                {created.allocationNote && (
-                  <p className="mt-2 text-xs text-muted-foreground">{created.allocationNote}</p>
-                )}
               </div>
               {created.paymentNeedsReview ? (
                 <div className="grid grid-cols-2 gap-2">
@@ -564,18 +474,11 @@ function BookingSheetContent({
                       onAddressPreview?.(null);
                       setLocationQuoteConsent(false);
                     }}
-                    placeholder="e.g. Near Naivas Bamburi, gate 2"
+                    placeholder={trip.direction === "FROM_TERMINUS"
+                      ? "Search hotel, landmark or drop-off address"
+                      : "Search pickup landmark or address"}
                     className="h-9"
                   />
-                  <PassengerPlaceLookup address={homeAddress} onSelect={(place) => {
-                    setHomeAddress(place.address);
-                    setAddressPlace(place);
-                    setLocationQuoteConsent(false);
-                    onAddressPreview?.(place);
-                  }} />
-                  {addressDirections && <a className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline"
-                    href={`https://www.google.com/maps/dir/?${addressDirections}`} target="_blank" rel="noreferrer">Open directions</a>}
-
                   {offstageShared && (
                     <label className="flex items-start gap-2 rounded-lg border bg-card p-2.5 text-[11px] leading-relaxed text-muted-foreground">
                       <Checkbox
@@ -585,10 +488,17 @@ function BookingSheetContent({
                         className="mt-0.5"
                       />
                       <span>
-                        Send this address to Amazon Location once to find the nearest approved stage and driving distance. Mireli keeps the address with this booking for the driver; the map coordinates are not saved by Mireli.
+                        Allow Mireli to send your address or map pin to Amazon Location to verify it follows this route and calculate the road-distance quote. The selected address and pin are stored with the booking for your driver.
                       </span>
                     </label>
                   )}
+                  <PassengerPlaceLookup address={homeAddress} onSelect={(place) => {
+                    setHomeAddress(place.address);
+                    setAddressPlace(place);
+                    onAddressPreview?.(place);
+                  }} disabled={offstageShared && !locationQuoteConsent} />
+                  {addressDirections && <a className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline"
+                    href={`https://www.google.com/maps/dir/?${addressDirections}`} target="_blank" rel="noreferrer">Open directions</a>}
                 </div>
               )}
 
@@ -700,65 +610,35 @@ function BookingSheetContent({
                 </div>
               </div>
 
-              {/* Fare breakdown */}
-              <div className="space-y-1.5 rounded-lg border bg-card p-3 text-xs">
+              <div className="space-y-2 rounded-lg border bg-card p-3 text-sm">
                 {offstageShared ? (
                   <>
-                    <p className="leading-relaxed text-muted-foreground">
-                      We’ll calculate the nearest approved SGR stage and shortest drivable route. The exact total and driver share will appear here after you continue, before you open M-Pesa.
+                    <p className="leading-relaxed text-muted-foreground" role="status">
+                      Enter your desired {trip.direction === "FROM_TERMINUS" ? "drop-off" : "pickup"} address to calculate the amount due. You’ll see the final amount before M-Pesa opens.
                     </p>
                     {creditBalance > 0 && (
                       <label className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2">
                         <Checkbox checked={useCredit} onCheckedChange={(v) => setUseCredit(v === true)} className="mt-0.5" />
                         <span className="text-emerald-900">
-                          Apply up to {ksh(creditBalance)} travel credit after the quote
-                          <span className="block text-[10px] text-emerald-800">Any unused balance remains valid for 30 days.</span>
+                          Use available travel credit
                         </span>
                       </label>
                     )}
                   </>
                 ) : (
                   <>
-                <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">
-                    {isCharter ? draft.homePickup ? "Address charter fare" : "Driver fare total" : isPerRideVehicle(draft.vehicleCategory) ? "Ride fare" : `Fare × ${draft.seats}`}
-                  </span>
-                  <span className="font-medium tabular-nums">{ksh(fare)}</span>
-                </div>
-                <div className="flex items-center justify-between text-muted-foreground">
-                  <span>{isCharter ? draft.homePickup ? "Mi-Reli fee (inside address-charter share)" : `Mi-Reli fee × ${trip?.capacity ?? 0} cab seats` : isPerRideVehicle(draft.vehicleCategory) ? "Mi-Reli fee per ride" : `Mi-Reli fee × ${draft.seats} seat${draft.seats === 1 ? "" : "s"}`}</span>
-                  <span className="font-medium tabular-nums">{ksh(platformFeeAmount)}</span>
-                </div>
-                {vatAmount > 0 && (
-                  <div className="flex items-center justify-between text-muted-foreground">
-                    <span>{draft.charter && !draft.homePickup
-                      ? "VAT withheld from driver fare; not added to passenger total"
-                      : vatInclusive ? "VAT included in ride fare" : "VAT · 16% added on top"}</span>
-                    <span className="font-medium tabular-nums">{ksh(vatAmount)}</span>
-                  </div>
-                )}
                 {creditBalance > 0 && (
                   <label className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2">
                     <Checkbox checked={useCredit} onCheckedChange={(v) => setUseCredit(v === true)} className="mt-0.5" />
                     <span className="text-emerald-900">
-                      Use travel credit — {ksh(creditBalance)} available
-                      <span className="block text-[10px] text-emerald-800">
-                        Partial use supported — leftover stays as credit, valid 30 days.
-                      </span>
+                      Use available travel credit
                     </span>
                   </label>
                 )}
-                {creditApplied > 0 && (
-                  <div className="flex items-center justify-between text-emerald-700">
-                    <span>Travel credit applied</span>
-                    <span className="font-medium tabular-nums">−{ksh(creditApplied)}</span>
-                  </div>
-                )}
-                <Separator className="my-1" />
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium">To pay now</span>
+                  <span className="font-medium">Amount to pay now</span>
                   <span className="text-sm font-bold tabular-nums text-primary">
-                    {cashDue > 0 ? ksh(cashDue) : "Nothing — credit covers it"}
+                    {ksh(cashDue)}
                   </span>
                 </div>
                   </>
@@ -781,15 +661,15 @@ function BookingSheetContent({
                 </p>
               ) : (
                 <Button variant="accent" className="h-11 w-full" disabled={busy || !draft.stageId || !detailsOk ||
-                  (draft.homePickup && homeAddress.trim().length < 5) || (draft.charter && draft.homePickup && !addressPlace) || (offstageShared && !locationQuoteConsent)} onClick={confirm}>
+                  (draft.homePickup && homeAddress.trim().length < 5) || (draft.homePickup && !addressPlace) || (offstageShared && !locationQuoteConsent)} onClick={confirm}>
                   {busy ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : isCharter ? (
-                    `Book charter · ${ksh(total)}`
                   ) : offstageShared ? (
-                    "Continue · get address quote"
+                    "Get exact amount due"
+                  ) : isCharter ? (
+                    `Continue · ${ksh(cashDue)} due`
                   ) : (
-                    `Reserve ${draft.seats > 1 ? `${draft.seats} seats` : "seat"} · ${ksh(total)}`
+                    `Continue · ${ksh(cashDue)} due`
                   )}
                 </Button>
               )}

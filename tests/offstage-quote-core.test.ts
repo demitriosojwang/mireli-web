@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   hasCompleteOffstageStageLocations,
+  distanceToRouteMeters,
+  isOnOffstageRoute,
   isMombasaCoastLocation,
   nearestConfiguredStage,
   nearestOffstageStage,
@@ -53,5 +55,14 @@ describe("off-stage quote geospatial checks", () => {
     expect(nearestConfiguredStage([farther, nearer], { latitude: -5, longitude: 39.695 })).toEqual(nearer);
     expect(nearestConfiguredStage([nearer, incomplete], { latitude: -5, longitude: 39.695 })).toEqual(nearer);
     expect(nearestConfiguredStage([nearer], { latitude: -95, longitude: 39.695 })).toBeNull();
+  });
+
+  it("accepts shared hail pins only within the selected route corridor", () => {
+    const road: [number, number][] = [[39.65, -4.05], [39.70, -4.05], [39.75, -4.05]];
+
+    expect(isOnOffstageRoute({ latitude: -4.05, longitude: 39.70 }, road)).toBe(true);
+    expect(distanceToRouteMeters({ latitude: -4.047, longitude: 39.70 }, road)).toBeLessThan(500);
+    expect(isOnOffstageRoute({ latitude: -4.06, longitude: 39.70 }, road)).toBe(false);
+    expect(isOnOffstageRoute({ latitude: -4.05, longitude: 39.70 }, [[0, 0]])).toBe(false);
   });
 });

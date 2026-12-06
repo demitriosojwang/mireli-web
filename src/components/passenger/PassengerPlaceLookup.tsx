@@ -11,9 +11,10 @@ export type PassengerPlace = MapPoint & { address: string };
 type PlaceResult = { id: string; name: string; detail: string; latitude: number; longitude: number };
 type LookupResult = { query: string; places: PlaceResult[]; error?: string };
 
-export function PassengerPlaceLookup({ address, onSelect }: {
+export function PassengerPlaceLookup({ address, onSelect, disabled = false }: {
   address: string;
   onSelect: (place: PassengerPlace) => void;
+  disabled?: boolean;
 }) {
   const [result, setResult] = useState<LookupResult | null>(null);
   const [pendingQuery, setPendingQuery] = useState("");
@@ -49,7 +50,7 @@ export function PassengerPlaceLookup({ address, onSelect }: {
   return (
     <div className="space-y-2">
       <Button type="button" variant="outline" className="min-h-11 rounded-full" onClick={findAddress}
-        disabled={query.length < 3 || query.length > 120 || loading}>
+        disabled={disabled || query.length < 3 || query.length > 120 || loading}>
         <Search className="size-4" aria-hidden /> {loading ? "Looking up address…" : "Find address on map"}
       </Button>
       {current && !current.places.length && (

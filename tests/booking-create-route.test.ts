@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   expireUnpaidBookingReservations: vi.fn(),
   isOffstageQuoteRouteEnabled: vi.fn(),
   quoteOffstageAddress: vi.fn(),
+  quoteOffstageCoordinate: vi.fn(),
   driverRateLimitUpsert: vi.fn(),
   driverRateLimitDeleteMany: vi.fn(),
 }));
@@ -70,6 +71,7 @@ vi.mock("@/lib/offstage-quote", () => {
   return {
     isOffstageQuoteRouteEnabled: mocks.isOffstageQuoteRouteEnabled,
     quoteOffstageAddress: mocks.quoteOffstageAddress,
+    quoteOffstageCoordinate: mocks.quoteOffstageCoordinate,
     OffstageQuoteError,
   };
 });
@@ -133,6 +135,12 @@ beforeEach(() => {
   mocks.isOffstageQuoteRouteEnabled.mockReturnValue(false);
   mocks.quoteOffstageAddress.mockResolvedValue({
     nearestStage: { id: "stage-nearest", name: "Nyali Centre", order: 1, fare: 400, homeSurcharge: 0, lat: -4.02, lng: 39.71 },
+    location: { latitude: -4.02, longitude: 39.71 },
+    distanceMeters: 6000,
+  });
+  mocks.quoteOffstageCoordinate.mockResolvedValue({
+    nearestStage: { id: "stage-nearest", name: "Nyali Centre", order: 1, fare: 400, homeSurcharge: 0, lat: -4.02, lng: 39.71 },
+    location: { latitude: -4.02, longitude: 39.71 },
     distanceMeters: 6000,
   });
   mocks.driverRateLimitUpsert.mockResolvedValue({ count: 1 });
@@ -318,7 +326,7 @@ describe("booking creation with no driver supply", () => {
     expect(mocks.allocateBooking).not.toHaveBeenCalled();
   });
 
-  it("keeps off-stage quotes disabled until the route is allowlisted", async () => {
+  it("fails closed when the production off-stage quote service is unavailable", async () => {
     const response = await POST(request(validBookingBody({
       homePickup: true,
       homeAddress: "12 Green Street, Nyali",
@@ -387,6 +395,7 @@ describe("booking creation with no driver supply", () => {
     expect(mocks.quoteOffstageAddress).toHaveBeenCalledWith(
       "route-1",
       "12 Green Street, Nyali",
+      "stage-selected",
       expect.any(Array),
       "FROM_TERMINUS",
     );
@@ -399,6 +408,31 @@ describe("booking creation with no driver supply", () => {
         homeSurcharge: 150,
         seats: 1,
       }),
+    }));
+  });
+
+  it("quotes a selected shared-hail map pin against the selected trip route and stores its coordinates", async () => {
+    mocks.isOffstageQuoteRouteEnabled.mockReturnValue(true);
+
+    const response = await POST(request(validBookingBody({
+      stageId: "stage-1",
+      homePickup: true,
+      homeAddress: "Pinned destination on route",
+      homeLocation: { lat: -4.02, lng: 39.71 },
+      locationQuoteConsent: true,
+    })));
+
+    expect(response.status).toBe(409); // The fixture has no assignable driver.
+    expect(mocks.quoteOffstageCoordinate).toHaveBeenCalledWith(
+      "route-1",
+      "stage-1",
+      { latitude: -4.02, longitude: 39.71 },
+      expect.any(Array),
+      "FROM_TERMINUS",
+    );
+    expect(mocks.quoteOffstageAddress).not.toHaveBeenCalled();
+    expect(mocks.bookingCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ homeLat: -4.02, homeLng: 39.71 }),
     }));
   });
 
@@ -470,7 +504,7 @@ describe("booking creation with no driver supply", () => {
       code: "MR-ABC123",
       status: "awaiting_payment",
       fareAmount: 1920,
-      vatAmount: 237,
+      vatAmount: 307,
       platformFeeAmount: 200,
       homeSurcharge: 0,
       creditApplied: 0,
@@ -503,10 +537,10 @@ describe("booking creation with no driver supply", () => {
 
     expect(response.status).toBe(200);
     const payload = await response.json();
-    // 4 × (KSh 430 driver fare + KSh 50 fee); VAT is withheld from the
-    // driver's fare and does not increase the customer's KSh 1,920 total.
+    // 4 × (KSh 430 driver fare + KSh 50 fee); 16% VAT is withheld from the
+    // full inclusive amount, including the KSh 50 per-seat fee.
     expect(payload.booking.fareAmount).toBe(1920);
-    expect(payload.booking.vatAmount).toBe(237);
+    expect(payload.booking.vatAmount).toBe(307);
     expect(payload.booking.baseFareAmount).toBe(1720);
     expect(payload.booking.platformFeeAmount).toBe(200);
     expect(payload.booking.vatInclusive).toBe(true);
@@ -516,7 +550,8 @@ describe("booking creation with no driver supply", () => {
       data: expect.objectContaining({
         charterPricingMode: "stage",
         fareAmount: 1920,
-        vatAmount: 237,
+        vatAmount: 307,
+        vatMinor: 30_720,
         platformFeeAmount: 200,
         cashDue: 1920,
         passengerIdNumber: expect.stringMatching(/^mireli-pii:v1:/),
@@ -578,7 +613,8 @@ describe("booking creation with no driver supply", () => {
       data: expect.objectContaining({
         charterPricingMode: "stage",
         fareAmount: 4_300, // 10 × (KSh 380 driver fare + KSh 50 Mi-Reli fee)
-        vatAmount: 524, // extracted from 10 × KSh 380 driver fare only
+        vatAmount: 688, // 16% of the KSh 4,300 customer total, held from payout
+        vatMinor: 68_800,
         platformFeeAmount: 500,
         homeSurcharge: 0,
       }),

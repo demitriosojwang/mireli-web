@@ -20,6 +20,8 @@ export type SharedOffstageFareQuote = {
   surchargePerSeat: number;
   totalSurcharge: number;
   platformFeeAmount: number;
+  vatMinor: number;
+  driverPayoutMinor: number;
   driverPayoutAmount: number;
   totalAmount: number;
 };
@@ -40,13 +42,19 @@ export function calculateSharedOffstageFare(
   const surchargePerSeat = calculateOffstageSurcharge(distanceMeters);
   const totalSurcharge = surchargePerSeat * seats;
   const platformFeeAmount = feePerSeat * seats;
-  const driverPayoutAmount = (stageFare + surchargePerSeat) * seats;
-  const totalAmount = driverPayoutAmount + platformFeeAmount;
-  if (![totalSurcharge, platformFeeAmount, driverPayoutAmount, totalAmount].every(Number.isSafeInteger)) {
+  const stageAndSurchargeAmount = (stageFare + surchargePerSeat) * seats;
+  const totalAmount = stageAndSurchargeAmount + platformFeeAmount;
+  // The approved schedule treats customer payment as VAT-inclusive and
+  // withholds 16% of the collected gross. Minor units preserve fractional KSh.
+  const vatMinor = totalAmount * 16;
+  const driverPayoutMinor = totalAmount * 100 - platformFeeAmount * 100 - vatMinor;
+  const driverPayoutAmount = driverPayoutMinor / 100;
+  if (![totalSurcharge, platformFeeAmount, stageAndSurchargeAmount, totalAmount, vatMinor, driverPayoutMinor]
+    .every(Number.isSafeInteger) || driverPayoutMinor < 0) {
     throw new RangeError("Off-stage fare exceeds the supported amount.");
   }
 
-  return { surchargePerSeat, totalSurcharge, platformFeeAmount, driverPayoutAmount, totalAmount };
+  return { surchargePerSeat, totalSurcharge, platformFeeAmount, vatMinor, driverPayoutMinor, driverPayoutAmount, totalAmount };
 }
 
 export function calculateSharedSeatFare(stageFare: number, vehicleCapacity: number): number {

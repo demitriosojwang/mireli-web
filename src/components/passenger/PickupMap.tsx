@@ -7,6 +7,7 @@ import { ArrowUpRight, LocateFixed, ScanLine } from "lucide-react";
 import { useMapInsets } from "./MapWorkspace";
 import { api } from "@/lib/client";
 import { MAP_STYLE_URL } from "@/lib/map-proxy";
+import { isOnOffstageRoute } from "@/lib/offstage-quote-core";
 
 export type MapPoint = {
   id: string;
@@ -29,6 +30,7 @@ export type RideMapSelection = {
   cabs?: MapCab[];
   onPickCoordinate?: (location: { lat: number; lng: number }) => void;
   onCancelPick?: () => void;
+  onRejectCoordinate?: () => void;
   detail: string;
   journey?: {
     pickup: string;
@@ -50,6 +52,8 @@ type PickupMapProps = {
   onSelectStop?: (id: string) => void;
   caption?: string;
   onPickCoordinate?: (location: { lat: number; lng: number }) => void;
+  onRejectCoordinate?: () => void;
+  pinMustFollowRoute?: boolean;
   detail?: string;
   showLocation?: boolean;
   /** Frame the selected stop and its route origin. */
@@ -86,6 +90,8 @@ export default function PickupMap({
   selectedStopId = null,
   onSelectStop,
   onPickCoordinate,
+  onRejectCoordinate,
+  pinMustFollowRoute = false,
   caption = "Your pickup area",
   detail = "Mombasa Terminus · Miritini",
   showLocation = true,
@@ -113,6 +119,9 @@ export default function PickupMap({
   const locationMarkerRef = useRef<import("maplibre-gl").Marker | null>(null);
   const stopSelectionRef = useRef(onSelectStop);
   const coordinateSelectionRef = useRef(onPickCoordinate);
+  const rejectCoordinateRef = useRef(onRejectCoordinate);
+  const pinMustFollowRouteRef = useRef(pinMustFollowRoute);
+  const routePointsRef = useRef<[number, number][] | null>(null);
   const stopMarkersRef = useRef<Map<string, import("maplibre-gl").Marker>>(new Map());
   const [nearViewport, setNearViewport] = useState(() => typeof IntersectionObserver === "undefined");
   const mapReadyRef = useRef(false);
@@ -179,6 +188,12 @@ export default function PickupMap({
   }, [autoRoute, routeKey, mapState, previewRoute]);
 
   useEffect(() => {
+    if (!onPickCoordinate || !pinMustFollowRoute || mapState !== "ready" || !routeKey || activePreview || pendingRoute === routeKey) return;
+    const request = window.setTimeout(() => { void previewRoute(); }, 0);
+    return () => window.clearTimeout(request);
+  }, [activePreview, mapState, onPickCoordinate, pendingRoute, pinMustFollowRoute, previewRoute, routeKey]);
+
+  useEffect(() => {
     cameraManual.current = false;
   }, [routeKey, selectedStopId, fitOverview]);
 
@@ -233,7 +248,17 @@ export default function PickupMap({
         map.on("movestart", (event) => {
           if (event.originalEvent) cameraManual.current = true;
         });
-        map.on("click", ({ lngLat }) => coordinateSelectionRef.current?.({ lat: lngLat.lat, lng: lngLat.lng }));
+        map.on("click", ({ lngLat }) => {
+          const location = { lat: lngLat.lat, lng: lngLat.lng };
+          if (pinMustFollowRouteRef.current) {
+            const route = routePointsRef.current;
+            if (!route || !isOnOffstageRoute({ latitude: location.lat, longitude: location.lng }, route)) {
+              rejectCoordinateRef.current?.();
+              return;
+            }
+          }
+          coordinateSelectionRef.current?.(location);
+        });
         // The container can be laid out before the map measures it (iOS Safari
         // resizes mid-load); a late ResizeObserver-driven check keeps the canvas
         // from spilling over the footer controls.
@@ -347,7 +372,11 @@ export default function PickupMap({
     else delete element.dataset.endpointLabel;
   }, [mapReady, reverse, showEndpointLabels, fitStops, routeAnchor.lng, routeAnchor.lat, routeAnchor.name]);
 
-  useEffect(() => { coordinateSelectionRef.current = onPickCoordinate; }, [onPickCoordinate]);
+  useEffect(() => {
+    coordinateSelectionRef.current = onPickCoordinate;
+    rejectCoordinateRef.current = onRejectCoordinate;
+    pinMustFollowRouteRef.current = pinMustFollowRoute;
+  }, [onPickCoordinate, onRejectCoordinate, pinMustFollowRoute]);
   useEffect(() => { stopSelectionRef.current = onSelectStop; }, [onSelectStop]);
 
   // Stop markers are synced in place. The map itself is created once, so the
@@ -449,6 +478,7 @@ export default function PickupMap({
   }, [focusLat, focusLng, mapReady, overviewStops, routeAnchor.lng, routeAnchor.lat, showDrivingDirections, cabLat, cabLng, routePoints, top, right, bottom, left, canFit, cameraReset]);
 
 
+  useEffect(() => { routePointsRef.current = routePoints ?? null; }, [routePoints]);
   useEffect(() => {
     const map = mapRef.current;
     const maplibregl = maplibreRef.current;

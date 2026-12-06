@@ -32,7 +32,7 @@ import { fmtTime, ksh } from "@/lib/format";
 import { calculateSharedFare, DEFAULT_BOOKING_FEE_AMOUNT } from "@/lib/pricing";
 import { addNairobiDays, nairobiNowMinutes, nairobiWeekday } from "@/lib/nairobi-time";
 import { calculateCharterFare, calculateStageCharterDriverFare } from "@/lib/charter-pricing";
-import { calculateCharterVat, calculateIncludedVat } from "@/lib/charter-vat";
+import { calculateCharterVat } from "@/lib/charter-vat";
 import { VEHICLE_CATEGORIES, VEHICLE_CATEGORY_LABELS, vehicleCategoryFromCabType, type VehicleCategory } from "@/lib/vehicle-types";
 import { calculateVehicleBookingFee, getStageFareForVehicle, isPerRideVehicle } from "@/lib/vehicle-fares";
 import { getBookingPaymentPreflight } from "@/lib/booking-payment-preflight";
@@ -185,6 +185,7 @@ export default function Home() {
   const [tripRefreshKey, setTripRefreshKey] = useState(0);
   const [pointPickerOpen, setPointPickerOpen] = useState(false);
   const pointPickerTrigger = useRef<HTMLButtonElement>(null);
+  const rideMapPanel = useRef<HTMLDivElement>(null);
   const [pointSearch, setPointSearch] = useState("");
   const [pointMatches, setPointMatches] = useState<PointSearchResult[]>([]);
   const [pointSearchStatus, setPointSearchStatus] = useState<CatalogueStatus | "idle">("idle");
@@ -480,8 +481,8 @@ export default function Home() {
         vehicleOptionId(trip.vehicle?.cabType ?? "", trip.capacity) !== selectedVehicleOptionId ||
         !trainKey || trip.train?.id !== trainKey || selectedPoint.route.id !== trip.routeId || loading || tripsStatus !== "ready" ||
         !trip.bookable || trip.seatsLeft < (charter ? trip.capacity : seats) || paymentCheckInFlight.current) return;
-    if (homePickup && charter && !sgrAddress) {
-      setBookingStartError("Search for or pin your charter destination first.");
+    if (homePickup && !sgrAddress) {
+      setBookingStartError("Choose your pickup or drop-off location on the map first.");
       return;
     }
     if (homePickup && charter && !charterDestinationStage) {
@@ -532,8 +533,8 @@ export default function Home() {
         charter,
         vehicleCategory: selectedVehicleCategory,
         homePickup,
-        homeAddress: homePickup && charter ? sgrAddress?.address ?? "" : "",
-        homeLocation: homePickup && charter ? sgrAddress : null,
+        homeAddress: homePickup ? sgrAddress?.address ?? "" : "",
+        homeLocation: homePickup ? sgrAddress : null,
         useCredit: preflight.useCredit,
       });
       setSheetOpen(true);
@@ -624,9 +625,7 @@ export default function Home() {
         ? calculateCharterFare(trip.capacity, stageFare)
         : calculateStageCharterDriverFare(trip.capacity, stageFare)
       : calculateSharedFare(stageFare, trip.capacity, quantity);
-    const vat = wholeVehicle
-      ? homePickup ? calculateCharterVat(baseFare) : calculateIncludedVat(baseFare)
-      : 0;
+    const vat = wholeVehicle && homePickup ? calculateCharterVat(baseFare) : 0;
     const fareAddition = wholeVehicle && homePickup ? vat : platformFee;
     return { stageFare, baseFare, platformFee, vat, total: baseFare + fareAddition };
   }
@@ -664,6 +663,7 @@ export default function Home() {
       (first.capacity ?? 0) - (second.capacity ?? 0),
     );
   }, [driverVehicleTypes, routeTrips]);
+  const addressStageEstimate = homePickup && !charter;
   const quotedTrips = new Map<string, { trip: BookableTrip; fare: number }[]>();
   for (const trip of routeTrips) {
     const category = vehicleCategoryFromCabType(trip.vehicle?.cabType);
@@ -701,11 +701,10 @@ export default function Home() {
   const selectedTrip = eligibleTrips.find(({ trip }) => trip.id === preferredTripId)?.trip
     ?? eligibleTrips[0]?.trip;
   const farePreview = selectedTrip ? getTripFare(selectedTrip, seats, charter) : null;
-  const addressStageEstimate = homePickup && !charter;
   const showBookingAction = destinationType === "sgr" && bookingCatalogueView === "booking" &&
     journeyStepDone && Boolean(trainKey);
   const canContinue = Boolean(selectedTrip && tripsStatus === "ready" && !loading &&
-    (!homePickup || !charter || (sgrAddress && charterDestinationStage)));
+    (!homePickup || (sgrAddress && (!charter || charterDestinationStage))));
 
   // A changed departure, quantity or address invalidates an in-flight review.
   useLayoutEffect(() => () => paymentCheckInFlight.current?.abort(), [
@@ -827,14 +826,18 @@ export default function Home() {
       cabs={visibleAirportMap?.cabs}
       onPickCoordinate={airportMode
         ? visibleAirportMap?.onPickCoordinate
-        : sgrPinPicking && charter && homePickup ? pinSgrAddress : undefined}
+        : sgrPinPicking && homePickup ? pinSgrAddress : undefined}
+      onRejectCoordinate={!airportMode && sgrPinPicking && homePickup && !charter
+        ? () => setBookingStartError("Choose a point on the highlighted route. Shared hail locations must stay on this trip's route.")
+        : undefined}
+      pinMustFollowRoute={!airportMode && sgrPinPicking && homePickup && !charter}
       showOriginMarker={!airportMode || !!visibleAirportMap?.routeOrigin}
       showDrivingDirections={!airportMode || Boolean(visibleAirportMap?.routeOrigin && visibleAirportMap?.selectedStopId)}
       reverse={airportMode ? visibleAirportMap?.reverse : direction === "TO_TERMINUS"}
       caption={airportMode ? "Airport transfer map" : "SGR ride map"}
       detail={airportMode
         ? visibleAirportMap?.detail ?? "Search for an airport."
-        : sgrPinPicking ? "Tap the map to pin your charter destination."
+        : sgrPinPicking ? charter ? "Tap the map to pin your charter destination." : "Tap the highlighted route to set your pickup or drop-off."
         : selectedSgrPin?.name ?? unmappedStageName ?? "Choose a stage"}
     />
   );
@@ -1425,7 +1428,7 @@ export default function Home() {
                     className={cn("min-h-[60px] border-b-2 border-transparent px-2.5 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-55 disabled:active:scale-100", homePickup ? "border-primary bg-primary/5" : "hover:border-primary/40")}
                   >
                     <span className="flex items-center gap-1.5 text-xs font-semibold">
-                      <HomeIcon className="h-3.5 w-3.5 shrink-0 text-primary" /> At my address
+                      <HomeIcon className="h-3.5 w-3.5 shrink-0 text-primary" /> At a desired location
                     </span>
                     <span className="mt-0.5 block text-[10px] leading-snug text-muted-foreground">
                       {!selectedPoint
@@ -1433,7 +1436,7 @@ export default function Home() {
                         : charter
                           ? "Premium charter · destination price"
                           : offstageQuoteRouteIds.includes(selectedPoint.route.id)
-                            ? "Shared ride · distance surcharge quoted from your address"
+                            ? "Shared ride · price uses the location you enter"
                             : "Address rides are not enabled for this route yet"}
                     </span>
                   </button>
@@ -1475,6 +1478,37 @@ export default function Home() {
                     </p>
                   </div>
                 )}
+                {homePickup && !charter && (
+                  <div className="space-y-2 rounded-xl border bg-card p-3">
+                    <p className="text-xs font-semibold">
+                      Choose your {direction === "FROM_TERMINUS" ? "drop-off" : "pickup"} on the route
+                    </p>
+                    <Button
+                      type="button"
+                      variant={sgrPinPicking ? "default" : "outline"}
+                      className="min-h-11 rounded-full"
+                      onClick={() => {
+                        setBookingStartError(null);
+                        flushSync(() => setSgrPinPicking((picking) => !picking));
+                        if (!sgrPinPicking) rideMapPanel.current?.scrollIntoView({ block: "start" });
+                      }}
+                    >
+                      <MapPin className="size-4" aria-hidden />
+                      {sgrPinPicking
+                        ? "Tap the highlighted route"
+                        : sgrAddress
+                          ? "Change location on route"
+                          : `Pin ${direction === "FROM_TERMINUS" ? "drop-off" : "pickup"} on route`}
+                    </Button>
+                    <p role="status" className="text-[11px] leading-relaxed text-muted-foreground">
+                      {sgrPinPicking
+                        ? "The route is loading. Choose a point along the highlighted line; locations away from it are rejected."
+                        : sgrAddress
+                          ? "Location selected on the route. The fare is calculated from the nearest approved stage and the road distance to this pin."
+                          : "Shared hail locations must follow this trip's route. The app calculates the extra distance from the nearest approved stage."}
+                    </p>
+                  </div>
+                )}
               </fieldset>
 
             </section>}
@@ -1506,7 +1540,7 @@ export default function Home() {
                       {eligibleTrips.map(({ trip }) => {
                         const fare = getTripFare(trip, seats, charter);
                         const time = cabTimeFormat.format(new Date(trip.departureAt));
-                        return <option key={trip.id} value={trip.id}>{time} · {charter || perRide ? "Private ride" : `${trip.seatsLeft} left`} · {ksh(fare?.total)}</option>;
+                        return <option key={trip.id} value={trip.id}>{time} · {charter || perRide ? "Private ride" : `${trip.seatsLeft} left`} · {addressStageEstimate ? "Address quote" : ksh(fare?.total)}</option>;
                       })}
                     </select>
                   </label>
@@ -1519,18 +1553,12 @@ export default function Home() {
                 )}
 
                 {farePreview && (
-                  <details className="border-b pb-2">
-                    <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 text-sm font-medium">
-                      Fare breakdown <ChevronDown aria-hidden className="size-4 shrink-0" />
-                    </summary>
-                    <dl className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 text-sm">
-                      <dt>{charter ? "Vehicle fare" : "Driver fare"}</dt><dd>{ksh(farePreview.baseFare)}</dd>
-                      <dt>{charter && homePickup ? "VAT added" : "Mi-Reli service fee"}</dt><dd>{ksh(charter && homePickup ? farePreview.vat : farePreview.platformFee)}</dd>
-                      <dt className="font-semibold">{addressStageEstimate ? "Stage subtotal" : "Estimated total"}</dt><dd className="font-semibold">{ksh(farePreview.total)}</dd>
-                    </dl>
-                    {charter && <p className="mt-2 text-xs text-muted-foreground">{homePickup ? "The Mi-Reli fee is included in the platform share." : `VAT of ${ksh(farePreview.vat)} is included in the vehicle fare.`}</p>}
-                    {addressStageEstimate && <p className="mt-2 text-xs text-muted-foreground">Review the routed address charge before paying.</p>}
-                  </details>
+                  <div className="flex items-center justify-between gap-3 border-y py-2 text-sm">
+                    <span className="font-medium">{addressStageEstimate ? "Amount due" : "Amount to pay"}</span>
+                    <span className="font-bold tabular-nums text-primary">
+                      {addressStageEstimate ? "Quoted before payment" : ksh(farePreview.total)}
+                    </span>
+                  </div>
                 )}
 
                 {homePickup && charter && !sgrAddress && <p className="text-sm text-muted-foreground">Choose your exact destination to continue.</p>}

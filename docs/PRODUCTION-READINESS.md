@@ -119,11 +119,11 @@ are unreachable and unverified.
   creation, payment options/preflight, and ticket email. The stop endpoint
   requires a two-character query, caps responses at 12, and returns explicit
   retry/empty states; the page debounces requests and cancels stale searches.
-- [x] Shared off-stage service has a server-side quote path and a strict-
-  production route allowlist that is empty by default. Address quotes are visible only
-  after consent and route stage coordinates are complete; changing stops resets
-  the prior door-service selection. Charter address service remains available
-  with no extra-distance charge.
+- [x] Shared off-stage service has a server-side quote path and runs only in
+  strict production. Address quotes are available for active routes with
+  complete in-area stage data and require passenger consent; changing stops
+  resets the prior door-service selection. Charter address service remains
+  available with no extra-distance charge.
 - [x] Customer trip availability no longer queries or serializes driver
   identity, and the pre-payment trip card and checkout sheet cannot render a
   driver name or plate. Paid booking responses remain the source of driver
@@ -145,19 +145,17 @@ are unreachable and unverified.
 - [x] Treat booking-history API failures as load errors instead of an empty
   booking history. The home-page summary and My rides page keep any loaded data
   and offer a retry action.
-- [ ] Enable shared off-stage pickup/drop-off only after the exact passenger
-  location and quote behavior have been reviewed against approved stage pins.
-  The server-side Amazon Location quote, address consent, nearest-stage
-  selection, road-distance pricing, rate limit, and pre-payment breakdown are
-  implemented. The owner-approved formula is (road kilometres ÷ 2) × KSh 50.
+- [ ] Review shared off-stage pickup/drop-off, address consent, nearest-stage
+  selection, road-distance pricing, rate limit, and pre-payment amount display
+  end to end before release. The owner-approved formula is
+  (road kilometres ÷ 2) × KSh 50.
   At a KSh 400 stage fare and 6 km, the surcharge is KSh 150, total is KSh 600
   including Mireli's KSh 50 fee, and the driver receives KSh 550. Round
   fractional results to the nearest whole shilling, with .50 rounding up. The
   full surcharge goes to the driver. Private charters continue to have no
-  extra-distance fee. The remaining release gate is owner approval of exact
-  stage pins from `docs/STAGE-MAP-MATCHES-DRAFT.md`, then adding only that
-  verified route ID to `MIRELI_OFFSTAGE_VERIFIED_ROUTE_IDS` and verifying the
-  strict-production VM role. No customer-supplied fare or distance is trusted.
+  extra-distance fee. Only active routes with complete in-area stage data are
+  eligible in strict production. The VM role must have the regional Location
+  permissions; no customer-supplied fare or distance is trusted.
 - [x] Fresh production build on 26 October compiled with Next.js 16.3.4,
   passed the build TypeScript phase, generated all 55 static pages, and
   included the booking, driver, payment, sitemap, and robots routes in the
@@ -630,8 +628,7 @@ AWS EC2 is the intended web/API host; the local Docker stack is for testing only
   empty while only the search prompt is empty.
 - [x] Present shared stage and charter address choices compactly. Shared
   off-stage address quotes require explicit passenger consent, strict
-  production mode, and a verified route allowlist; route coordinates still need
-  owner review before any route is enabled.
+  production mode, and complete in-area stage data on the active route.
 - [x] Remove the unapproved static stop/fare/timetable catalogue and unsupported
   live-payment assurances from customer About/SEO copy. Keep only the approved
   fare model and explain that live booking data is shown when service is open.
@@ -1014,8 +1011,8 @@ the Cloudflare edge) unless marked `[ ]`.
   have been reviewed together end to end. The server quote uses Amazon Location
   `SearchText` with `IntendedUse=SingleUse`, then `CalculateRoutes` for a shortest
   drivable distance; it rate-limits requests and does not persist coordinates.
-  Release remains fail-closed until exact stage pins are approved, their route IDs
-  are added to `MIRELI_OFFSTAGE_VERIFIED_ROUTE_IDS`, and the VM role is verified.
+  Only active routes with complete in-area stage data are eligible in strict
+  production, and the VM role must have the regional Location permissions.
   The formula is `(road metres ÷ 40)`, nearest whole shilling (.50 rounds up).
 - [ ] Recheck production route/trains/driver counts, health/logging, and payment
   mode after deployment. Do not announce bookings until one real staging
@@ -1055,12 +1052,11 @@ These rules are implemented in `src/lib/pricing.ts`,
 path. The point picker is a bounded, searchable dropdown and does not load the
 whole network up front. The off-stage quote path is implemented with explicit
 passenger consent, server-side nearest-stage and road-distance calculation,
-pre-payment breakdown, and a request-rate limit. It stays disabled unless
-strict production has an explicitly allowlisted route with approved coordinates.
-The production state is not verified by this checkout: the 16 November owner
-handoff reports 26 route stops and a successful deploy on a newer main commit,
-while this local branch is still at `29e30e7` and lacks that handoff's live map
-code. Do not use the legacy seed to change the production database.
+amount-due display, and a request-rate limit. It is available in strict
+production for active routes with complete in-area stage data.
+The 16 November owner handoff records 26 route stops and a successful deploy,
+but this checkout has not verified the current production VM or database state.
+Do not use the legacy seed to change the production database.
 
 Candidate map matches and confidence notes are in
 `docs/STAGE-MAP-MATCHES-DRAFT.md`. They are only a review aid; exact stop pins,

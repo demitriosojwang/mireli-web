@@ -8,9 +8,13 @@ import { normalizePhone } from "@/lib/session";
 import { getAirportByCode } from "@/lib/airport-catalogue";
 import { isTransferPin, nearAirport, type TransferPin } from "@/lib/airport-transfer-pins";
 import { getEligibleDriverIds } from "@/lib/driver/availability";
+import { calculateAirportTransferFare } from "@/lib/airport-pricing";
+import { calculateAmazonDriverRoute } from "@/lib/driver/amazon-location";
+import { executeAirportTransferCancellation, settleAirportTransfer } from "@/lib/money";
 
 const airportView = {
   id: true, airport: true, direction: true, address: true, pickupAt: true, passengers: true,
+  vehicleCapacity: true, distanceMeters: true, fareAmount: true,
   flight: true, luggage: true, status: true,
 } as const;
 const navigationView = {
@@ -100,7 +104,7 @@ export async function driverAirportTransfers(driverId: string) {
   }) : [];
   const requests = eligible && AIRPORT_SERVICES.includes(driver.rideService) ? await db.airportTransfer.findMany({
     where: {
-      pickupAt: { gt: now }, passengers: { lte: driver.capacity },
+      pickupAt: { gt: now }, passengers: { lte: driver.capacity }, vehicleCapacity: { lte: driver.capacity },
       status: "requested",
     },
     select: airportView,
@@ -138,16 +142,32 @@ export async function createAirportTransfer(passengerId: string, body: Record<st
   if (!contactPhone) throw new DriverError(400, "INVALID_PHONE", "Enter a Kenyan or international contact number.");
   const requestKey = text(body.requestKey, "Request reference", 16, 64);
   const passengers = integer(body.passengers, "Passengers", 1, 99);
+  const vehicleCapacity = integer(body.vehicleCapacity, "Vehicle size", 4, 11);
+  if (![4, 6, 10, 11].includes(vehicleCapacity)) {
+    throw new DriverError(400, "INVALID_VEHICLE_SIZE", "Choose a 4, 6, 10 or 11 seat vehicle.");
+  }
+  if (passengers > vehicleCapacity) {
+    throw new DriverError(400, "VEHICLE_TOO_SMALL", "Passenger count must fit the selected vehicle.");
+  }
   const optionalText = (value: unknown, label: string, max: number) => value ? text(value, label, 1, max) : null;
   const flight = optionalText(body.flight, "Flight number", 20);
   const luggage = optionalText(body.luggage, "Luggage", 100);
   const pickupNote = optionalText(body.pickupNote, "Pickup instructions", 120);
   const addressPin = optionalPin(body.addressPin);
+  if (!addressPin) throw new DriverError(400, "ADDRESS_PIN_REQUIRED", "Find and pin the address so we can calculate the route fare.");
   const airportLocation = getAirportByCode(airport.toUpperCase())!;
   const airportPin = optionalPin(body.airportPin) ?? airportLocation;
   if (!nearAirport(airportPin, airportLocation)) {
     throw new DriverError(400, "AIRPORT_PIN_OUTSIDE_AREA", "Choose an airport pin near the selected airport.");
   }
+  const origin = direction === "from" ? airportPin : addressPin;
+  const destination = direction === "from" ? addressPin : airportPin;
+  const route = await calculateAmazonDriverRoute(
+    { latitude: origin.lat, longitude: origin.lng },
+    { latitude: destination.lat, longitude: destination.lng },
+    false,
+  );
+  const quote = calculateAirportTransferFare(route.distanceMeters, vehicleCapacity);
   let pickupAt: Date;
   try {
     pickupAt = nairobiEventAt(nairobiDayRange(String(body.date)).start, 0, String(body.time));
@@ -156,7 +176,7 @@ export async function createAirportTransfer(passengerId: string, body: Record<st
   }
   const eligibleIds = await getEligibleDriverIds("airport");
   const matchingDriver = eligibleIds.length > 0 && await db.driver.findFirst({
-    where: { id: { in: eligibleIds }, capacity: { gte: passengers } },
+    where: { id: { in: eligibleIds }, capacity: { gte: vehicleCapacity } },
     select: { id: true },
   });
   return db.$transaction(async tx => {
@@ -172,12 +192,18 @@ export async function createAirportTransfer(passengerId: string, body: Record<st
     const now = new Date();
     if (pickupAt <= now) throw new DriverError(400, "INVALID_PICKUP", "Choose a pickup date and time in the future.");
     const pending = await tx.airportTransfer.count({ where: {
-      passengerId, pickupAt: { gt: now }, status: { in: ["requested", "confirmed"] },
+      passengerId, pickupAt: { gt: now }, status: { in: ["awaiting_payment", "requested", "confirmed"] },
     } });
     if (pending >= 5) throw new DriverError(429, "TRANSFER_LIMIT", "Resolve an existing transfer before sending another request.");
     return tx.airportTransfer.create({
       data: {
         passengerId, requestKey, airport, direction, address, contactPhone, pickupAt, passengers, flight, luggage, pickupNote,
+        vehicleCapacity,
+        distanceMeters: route.distanceMeters,
+        fareAmount: quote.totalAmount,
+        serviceFeeAmount: quote.serviceFeeAmount,
+        vatMinor: quote.vatMinor,
+        status: "awaiting_payment",
         addressLat: addressPin?.lat, addressLng: addressPin?.lng, airportLat: airportPin.lat, airportLng: airportPin.lng,
       },
       select: airportView,
@@ -214,7 +240,7 @@ export async function acceptAirportTransfer(driverId: string, id: string) {
     if (!AIRPORT_SERVICES.includes(driver.rideService)) throw new DriverError(403, "AIRPORT_DISABLED", "Enable airport rides first.");
     const now = new Date();
     const ride = await tx.airportTransfer.findFirst({
-      where: { id, status: "requested", pickupAt: { gt: now }, passengers: { lte: driver.capacity } },
+      where: { id, status: "requested", pickupAt: { gt: now }, passengers: { lte: driver.capacity }, vehicleCapacity: { lte: driver.capacity } },
       select: { id: true, pickupAt: true },
     });
     if (!ride) throw stale();
@@ -229,11 +255,9 @@ export async function acceptAirportTransfer(driverId: string, id: string) {
 }
 
 export async function cancelPassengerAirportTransfer(passengerId: string, id: string) {
-  const result = await db.airportTransfer.updateMany({
-    where: { id, passengerId, status: { in: ["requested", "confirmed"] } },
-    data: { status: "cancelled" },
-  });
-  if (!result.count) throw stale();
+  const transfer = await db.airportTransfer.findFirst({ where: { id, passengerId }, select: { id: true } });
+  if (!transfer) throw new DriverError(404, "TRANSFER_NOT_FOUND", "Airport transfer not found.");
+  await executeAirportTransferCancellation(id, { id: passengerId, name: "Passenger", role: "passenger" });
   return airportPassengerOverview(passengerId);
 }
 
@@ -245,6 +269,12 @@ export async function airportPassengerOverview(passengerId: string) {
 }
 
 export async function updateDriverAirportTransfer(driverId: string, id: string, action: unknown) {
+  if (action === "cancel") {
+    const assigned = await db.airportTransfer.findFirst({ where: { id, driverId, status: "confirmed" }, select: { id: true } });
+    if (!assigned) throw stale();
+    await executeAirportTransferCancellation(id, { id: driverId, name: "Driver", role: "driver" }, true);
+    return driverAirportTransfers(driverId);
+  }
   await db.$transaction(async tx => {
     await lockDriver(tx, driverId);
     const now = new Date();
@@ -273,6 +303,7 @@ export async function updateDriverAirportTransfer(driverId: string, id: string, 
       data: { status, ...clearedTracking },
     });
     if (!result.count) throw stale();
+    if (status === "completed") await settleAirportTransfer(tx, id, driverId);
   });
   return driverAirportTransfers(driverId);
 }

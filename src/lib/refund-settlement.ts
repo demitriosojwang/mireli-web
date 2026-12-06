@@ -29,7 +29,7 @@ function normalPhone(value: string) {
 export async function submitRefund(refundId: string, options: { retryFailed?: boolean } = {}): Promise<"completed" | "pending" | "failed"> {
   const refund = await db.refundRecord.findUnique({
     where: { id: refundId },
-    include: { booking: { include: { passenger: true } }, ledgerEntry: true },
+    include: { booking: { include: { passenger: true } }, airportTransfer: true, ledgerEntry: true },
   });
   if (!refund) throw new DriverError(404, "REFUND_NOT_FOUND", "Refund record not found.");
   if (refund.status === "completed") return "completed";
@@ -57,6 +57,9 @@ export async function submitRefund(refundId: string, options: { retryFailed?: bo
   }
 
   const capability = randomBytes(32).toString("hex");
+  const passengerPhone = refund.booking
+    ? refund.booking.passengerPhone || refund.booking.passenger.phone
+    : refund.airportTransfer?.contactPhone ?? null;
   const originatorId = refund.method === "b2c" ? `MR-${randomBytes(8).toString("hex")}` : null;
   let callbackToken: string | null = null;
   if (!demo) {
@@ -86,7 +89,7 @@ export async function submitRefund(refundId: string, options: { retryFailed?: bo
       callbackHash: createHash("sha256").update(capability).digest("hex"),
       method: refund.method,
       amount: refund.amount,
-      receiverPhone: refund.method === "b2c" ? refund.booking.passengerPhone || refund.booking.passenger.phone : null,
+      receiverPhone: refund.method === "b2c" ? passengerPhone : null,
       originalReceipt: refund.ledgerEntry.mpesaReceipt,
       originatorId,
       state: "submitting",
@@ -249,15 +252,22 @@ async function finalizeRefund(attemptId: string, result: RefundCallback, simulat
       // A refund of an unallocated collection reverses the held fare. Once the
       // trip has been settled the driver may already have been paid, so the
       // refund is recorded for finance instead of being invented in the books.
-      const allocated = await tx.earningsAllocation.findUnique({ where: { bookingId: snapshot.refund.bookingId }, select: { id: true } });
+      const allocated = snapshot.refund.bookingId
+        ? await tx.earningsAllocation.findUnique({ where: { bookingId: snapshot.refund.bookingId }, select: { id: true } })
+        : snapshot.refund.airportTransferId
+          ? await tx.earningsAllocation.findUnique({ where: { airportTransferId: snapshot.refund.airportTransferId }, select: { id: true } })
+          : null;
       if (!allocated) {
         await postJournal(tx, {
           sourceKey: `refund:${snapshot.refund.id}`,
           kind: "refund",
-          description: `Passenger refund for booking ${snapshot.refund.bookingId}`,
+          description: snapshot.refund.bookingId
+            ? `Passenger refund for booking ${snapshot.refund.bookingId}`
+            : `Passenger refund for airport transfer ${snapshot.refund.airportTransferId}`,
           actorId: "system",
           actorRole: "system",
           bookingId: snapshot.refund.bookingId,
+          airportTransferId: snapshot.refund.airportTransferId,
           postings: [
             { account: "unsettled_fare_liability", direction: "debit", amountMinor: kesToMinor(snapshot.refund.amount) },
             { account: "passenger_collections", direction: "credit", amountMinor: kesToMinor(snapshot.refund.amount) },
