@@ -15,6 +15,7 @@ const NAV = [
   { href: "/admin/routes", label: "Routes" },
   { href: "/admin/timetable", label: "Timetable" },
   { href: "/admin/trips", label: "Trips" },
+  { href: "/admin/offstage-quotes", label: "Hails" },
   { href: "/admin/drivers", label: "Drivers" },
   { href: "/admin/driver-onboarding", label: "Compliance" },
   { href: "/admin/driver-support", label: "Support" },
