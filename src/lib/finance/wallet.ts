@@ -20,6 +20,7 @@ import {
   type ResolvedPolicy,
 } from "./commission";
 import { driverWallet, maskPhone } from "./shared";
+import { driverSurchargeKeepMinor } from "@/lib/driver/dropoff";
 
 type Client = Prisma.TransactionClient;
 
@@ -374,6 +375,11 @@ export type WalletLine = {
   commissionMinor: number | null;
   platformFeeMinor: number | null;
   surchargeMinor: number | null;
+  /** The part of the surcharge that actually reached the driver after VAT. */
+  surchargeKeepMinor: number | null;
+  /** Set only on address drop-offs, so the app can label the line. */
+  dropoffAddress: string | null;
+  dropoffPin: { latitude: number; longitude: number } | null;
   netMinor: number | null;
   receipt: string | null;
   failureReason: string | null;
@@ -438,6 +444,13 @@ export async function walletTransactions(
         select: { withdrawalId: true, receipt: true },
       })
     : [];
+  const bookings = bookingIds.length
+    ? await db.booking.findMany({
+        where: { id: { in: bookingIds } },
+        select: { id: true, homePickup: true, homeAddress: true, homeLat: true, homeLng: true },
+      })
+    : [];
+  const bookingById = new Map(bookings.map((booking) => [booking.id, booking]));
   const allocationByBooking = new Map(allocations.map((allocation) => [allocation.bookingId, allocation]));
   const withdrawalById = new Map(withdrawals.map((withdrawal) => [withdrawal.id, withdrawal]));
   const receiptByWithdrawal = new Map(attempts.map((attempt) => [attempt.withdrawalId, attempt.receipt]));
@@ -448,6 +461,7 @@ export async function walletTransactions(
     let line: WalletLine | null = null;
     if (journal.kind === "earnings" && journal.bookingId) {
       const allocation = allocationByBooking.get(journal.bookingId);
+      const booking = bookingById.get(journal.bookingId);
       line = {
         id: row.id,
         type: "trip_earning",
@@ -465,6 +479,17 @@ export async function walletTransactions(
         commissionMinor: allocation?.commissionMinor ?? null,
         platformFeeMinor: allocation?.platformFeeMinor ?? null,
         surchargeMinor: allocation?.surchargeMinor ?? null,
+        surchargeKeepMinor: allocation
+          ? driverSurchargeKeepMinor({
+              fareMinor: allocation.fareMinor,
+              vatMinor: allocation.vatMinor,
+              surchargeMinor: allocation.surchargeMinor,
+            })
+          : null,
+        dropoffAddress: booking?.homePickup ? booking.homeAddress : null,
+        dropoffPin: booking?.homePickup && booking.homeLat !== null && booking.homeLng !== null
+          ? { latitude: booking.homeLat, longitude: booking.homeLng }
+          : null,
         netMinor: allocation?.netMinor ?? row.amountMinor,
         receipt: null,
         failureReason: null,
@@ -488,6 +513,9 @@ export async function walletTransactions(
         commissionMinor: null,
         platformFeeMinor: withdrawal?.feeMinor ?? null,
         surchargeMinor: null,
+        surchargeKeepMinor: null,
+        dropoffAddress: null,
+        dropoffPin: null,
         netMinor: withdrawal?.receivedMinor ?? null,
         receipt: withdrawal ? receiptByWithdrawal.get(withdrawal.id) ?? null : null,
         failureReason: withdrawal?.failureReason ?? null,
@@ -510,6 +538,9 @@ export async function walletTransactions(
         commissionMinor: null,
         platformFeeMinor: null,
         surchargeMinor: null,
+        surchargeKeepMinor: null,
+        dropoffAddress: null,
+        dropoffPin: null,
         netMinor: null,
         receipt: null,
         failureReason: null,

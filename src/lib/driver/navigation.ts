@@ -99,14 +99,28 @@ async function boundedRouteResponse(response:Response,maxBytes=2_000_000) {
 
 export async function requestDriverRoute(driverId:string,input:Record<string,unknown>) {
   if(!navigationRoutingConfigured())throw new DriverError(503,"NAVIGATION_NOT_CONFIGURED","In-app route guidance is not connected yet. Use the agreed route and contact dispatch if needed.");
-  const tripId=input.tripId,stageId=input.stageId;
-  if(typeof tripId!=="string"||tripId.length<4||tripId.length>80||typeof stageId!=="string"||stageId.length<4||stageId.length>80)
+  const tripId=input.tripId,stageId=input.stageId,bookingId=input.bookingId;
+  // A shared-hail passenger is routed to their own door; every other stop is
+  // routed to a published stage on the trip.
+  const wantsDropoff=typeof bookingId==="string"&&bookingId.length>=4&&bookingId.length<=80;
+  if(typeof tripId!=="string"||tripId.length<4||tripId.length>80||
+    (!wantsDropoff&&(typeof stageId!=="string"||stageId.length<4||stageId.length>80)))
     throw new DriverError(400,"INVALID_ROUTE_TARGET","Choose a stop on your assigned trip.");
   const origin=coordinate(input.origin,"Your location");
-  const trip=await db.trip.findFirst({where:{id:tripId,driverId,status:{in:["scheduled","locked","departed"]}},select:{id:true,route:{select:{stages:{select:{id:true,lat:true,lng:true}}}}}});
-  const targetRow=trip?.route.stages.find(stage=>stage.id===stageId);
-  if(!targetRow)throw new DriverError(404,"ROUTE_TARGET_NOT_FOUND","That stop is not part of an active assignment on your account.");
-  const target=coordinate({latitude:targetRow.lat,longitude:targetRow.lng},"Assigned stop");
+  const trip=await db.trip.findFirst({where:{id:tripId,driverId,status:{in:["scheduled","locked","departed"]}},
+    select:{id:true,route:{select:{stages:{select:{id:true,lat:true,lng:true}}}},
+      bookings:{where:{status:{in:["confirmed","boarded"]}},select:{id:true,homePickup:true,homeLat:true,homeLng:true}}}});
+  let target:Coordinate;
+  if(wantsDropoff) {
+    const booking=trip?.bookings.find(row=>row.id===bookingId);
+    if(!booking||!booking.homePickup||booking.homeLat===null||booking.homeLng===null)
+      throw new DriverError(404,"ROUTE_TARGET_NOT_FOUND","This passenger has no saved drop-off pin on an active assignment on your account.");
+    target=coordinate({latitude:booking.homeLat,longitude:booking.homeLng},"Passenger drop-off");
+  } else {
+    const targetRow=trip?.route.stages.find(stage=>stage.id===stageId);
+    if(!targetRow)throw new DriverError(404,"ROUTE_TARGET_NOT_FOUND","That stop is not part of an active assignment on your account.");
+    target=coordinate({latitude:targetRow.lat,longitude:targetRow.lng},"Assigned stop");
+  }
   if(metersBetween(origin,target)>300000)throw new DriverError(400,"ROUTE_TOO_FAR","This route is outside the supported Mombasa service area.");
   await enforceRouteLimit(driverId);
   const avoidFerries = input.avoidFerries === true;

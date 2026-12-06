@@ -5,6 +5,7 @@ import {DriverError,integer,text} from "./errors";
 import {evaluateDriverApplication} from "./eligibility";
 import {settleCompletedTrip} from "@/lib/money";
 import {sharedAddressBrief} from "@/lib/address-privacy";
+import {dropoffSummary} from "./dropoff";
 
 const visibleStatuses=["confirmed","boarded","completed","no_show"];
 const conflict=()=>new DriverError(409,"TRIP_CHANGED","This assignment changed. Refresh before continuing.");
@@ -36,6 +37,17 @@ function tripDto(t:TripRecord,driverId:string,eligible:boolean) {
       dropoffNavigationUrl:contact&&b.homePickup&&b.homeLat!==null&&b.homeLng!==null
         ?`https://www.google.com/maps/dir/?api=1&destination=${b.homeLat},${b.homeLng}&travelmode=driving`
         :null,
+      // Address, pin, handoff link and the surcharge this detour adds to the
+      // driver's earning — shown together so a stage drop is never "close enough".
+      dropoff:contact&&b.homePickup?dropoffSummary({
+        address:b.homeAddress,
+        pin:b.homeLat!==null&&b.homeLng!==null?{latitude:b.homeLat,longitude:b.homeLng}:null,
+        stageName:b.stageName,
+        passengerName:b.passengerName||b.passenger.name,
+        fareAmountMinor:Math.round(b.fareAmount*100),
+        vatMinor:b.vatMinor||Math.round(b.vatAmount*100),
+        surchargeMinor:Math.round(b.homeSurcharge*100),
+      }):null,
       phone:contact?(b.passengerPhone||b.passenger.phone):null})):[],
     // Boarding codes are supplied by passengers, never returned on the manifest.
     contactAvailable:contact};
