@@ -14,6 +14,7 @@ import { calculateBookingFeeAmount, calculateSharedFare, calculateSharedOffstage
 import { isOffstageQuoteRouteEnabled, OffstageQuoteError, quoteOffstageAddress, quoteOffstageCoordinate } from "@/lib/offstage-quote";
 import { checkOffstageQuoteRateLimit } from "@/lib/offstage-quote-rate-limit";
 import { verifyOffstageQuote } from "@/lib/offstage-quote-token";
+import { assessTrainFeasibility, OFFSTAGE_MAX_HAILS_PER_TRIP } from "@/lib/offstage-schedule";
 import { getApprovedStageFare } from "@/lib/fare-catalogue";
 import { bookingFeePerUnit, bookingFeeUnits, getStageFareForVehicle, isPerRideVehicle } from "@/lib/vehicle-fares";
 import { vehicleCategoryFromCabType } from "@/lib/vehicle-types";
@@ -315,6 +316,25 @@ export async function POST(req: NextRequest) {
   }
   const feePerUnit = bookingFeePerUnit(vehicleCategory, cfg.bookingFeeAmount);
 
+  // One cab run takes a bounded number of address hails; check before any paid
+  // lookups so a refused booking costs nothing.
+  if (homePickup && !isCharter) {
+    const hailsUsed = await db.booking.count({
+      where: {
+        OR: [{ tripId }, { reservationTripId: tripId }],
+        homePickup: true,
+        isCharter: false,
+        status: { in: ["awaiting_payment", "confirmed", "boarded"] },
+      },
+    });
+    if (hailsUsed >= OFFSTAGE_MAX_HAILS_PER_TRIP) {
+      return NextResponse.json({
+        error: `This cab already has ${hailsUsed} address ${hailsUsed === 1 ? "hail" : "hails"} on this run, the most one cab takes so it still makes the train. Choose the SGR stage or another cab.`,
+        code: "TRIP_HAIL_LIMIT",
+      }, { status: 409 });
+    }
+  }
+
   // An off-stage shared booking without credit will require a cash payment.
   // Fail before rate-limit writes or paid Location lookups when real M-Pesa is
   // unavailable; otherwise the passenger gets no quote and Mireli still pays
@@ -391,6 +411,16 @@ export async function POST(req: NextRequest) {
       });
       if (nearestStageFare === null || !Number.isSafeInteger(nearestStageFare) || nearestStageFare <= 0) {
         return NextResponse.json({ error: "The nearest SGR stage does not have an approved fare yet." }, { status: 503 });
+      }
+      // A detour that cannot reach the terminus before the train is refused, so
+      // the passenger never pays for a train they are certain to miss.
+      const feasibility = assessTrainFeasibility({
+        direction: direction === "TO_TERMINUS" ? "TO_TERMINUS" : "FROM_TERMINUS",
+        detourMeters: quotedDistance,
+        terminusArrivalBufferMinutes: cfg.terminusArrivalBufferMinutes,
+      });
+      if (feasibility.blocksBooking) {
+        return NextResponse.json({ error: feasibility.message, code: "OFFSTAGE_TRAIN_AT_RISK" }, { status: 422 });
       }
       const quoteFare = calculateSharedOffstageFare(
         nearestStageFare,

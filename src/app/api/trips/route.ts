@@ -9,6 +9,7 @@ import { expireUnpaidBookingReservations } from "@/lib/unpaid-booking-expiry";
 import { describeCancellationCutoff } from "@/lib/cancellation-policy";
 import { bookingFeePerUnit } from "@/lib/vehicle-fares";
 import { vehicleCategoryFromCabType } from "@/lib/vehicle-types";
+import { OFFSTAGE_MAX_HAILS_PER_TRIP } from "@/lib/offstage-schedule";
 
 /** Bookable departures for a date + direction. */
 export async function GET(req: NextRequest) {
@@ -95,11 +96,11 @@ export async function GET(req: NextRequest) {
         },
         bookings: {
           where: { status: { in: ["awaiting_payment", "confirmed", "boarded", "completed"] } },
-          select: { seats: true, isCharter: true },
+          select: { seats: true, isCharter: true, homePickup: true },
         },
         reservedBookings: {
           where: { status: { in: ["awaiting_payment", "confirmed", "boarded", "completed"] } },
-          select: { seats: true, isCharter: true },
+          select: { seats: true, isCharter: true, homePickup: true },
         },
       },
     });
@@ -114,6 +115,10 @@ export async function GET(req: NextRequest) {
         ? t.capacity
         : activeBookings.reduce((sum, booking) => sum + booking.seats, 0);
       const seatsLeft = Math.max(t.capacity - relevantBooked, 0);
+      // Address hails are capped per run so the cab still meets its train.
+      const offstageHailsUsed = activeBookings.filter(
+        (booking) => booking.homePickup && !booking.isCharter,
+      ).length;
       const vehicleCategory = vehicleCategoryFromCabType(t.driver?.cabType);
       const isFromTerminus = t.direction === "FROM_TERMINUS";
       const train = t.train
@@ -153,6 +158,8 @@ export async function GET(req: NextRequest) {
         status: t.status,
         capacity: t.capacity,
         seatsLeft,
+        offstageHailsUsed,
+        offstageHailsLeft: Math.max(0, OFFSTAGE_MAX_HAILS_PER_TRIP - offstageHailsUsed),
         bookable: ["scheduled", "locked"].includes(t.status) && seatsLeft > 0 && t.departureAt > now,
         lockNote: t.status === "locked"
           ? `Cancellation notice at least ${describeCancellationCutoff(cfg.fullRefundCutoffMinutes)} before pickup gets a full refund. Later notice gets 75% travel credit for 30 days; 25% is forfeited.`

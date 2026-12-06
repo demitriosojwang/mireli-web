@@ -69,6 +69,8 @@ export interface BookableTrip {
   status: string;
   capacity: number;
   seatsLeft: number;
+  /** Address hails this cab can still take on this run (see offstage-schedule). */
+  offstageHailsLeft?: number;
   bookable: boolean;
   lockNote?: string | null;
   pointsLabel: "drop-off" | "pickup";

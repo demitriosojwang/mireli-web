@@ -17,6 +17,7 @@ import {
 } from "@/lib/offstage-quote";
 import { checkOffstageQuoteRateLimit } from "@/lib/offstage-quote-rate-limit";
 import { OFFSTAGE_QUOTE_TTL_SECONDS, signOffstageQuote } from "@/lib/offstage-quote-token";
+import { assessTrainFeasibility, OFFSTAGE_MAX_HAILS_PER_TRIP } from "@/lib/offstage-schedule";
 
 /** Same quote, same person, same trip: reuse the paid Location result briefly. */
 const QUOTE_CACHE_TTL_MS = 5 * 60_000;
@@ -97,8 +98,26 @@ export async function POST(req: NextRequest) {
     return fail("This motorbike or tuk-tuk booking covers one passenger ride.", 400, "INVALID_SEATS");
   }
 
+  // One cab run takes a bounded number of address hails; checking before the
+  // paid lookups stops a third passenger buying a detour the cab cannot serve.
+  const hailsUsed = await db.booking.count({
+    where: {
+      OR: [{ tripId: trip.id }, { reservationTripId: trip.id }],
+      homePickup: true,
+      isCharter: false,
+      status: { in: ["awaiting_payment", "confirmed", "boarded"] },
+    },
+  });
+  if (hailsUsed >= OFFSTAGE_MAX_HAILS_PER_TRIP) {
+    return fail(
+      `This cab already has ${hailsUsed} address ${hailsUsed === 1 ? "hail" : "hails"} on this run, the most one cab takes so it still makes the train. Choose the SGR stage or another cab.`,
+      409,
+      "TRIP_HAIL_LIMIT",
+    );
+  }
+
   const cacheKey = [
-    route.id, stage.id, trip.id, direction, pricedSeats, trip.driver?.cabType ?? "",
+    route.id, stage.id, trip.id, direction, pricedSeats, trip.driver?.cabType ?? "", hailsUsed,
     // Group pins about 11 m apart so a small drag reuses one paid quote.
     hasPin
       ? `${(pin!.lat as number).toFixed(4)},${(pin!.lng as number).toFixed(4)}`
@@ -144,6 +163,17 @@ export async function POST(req: NextRequest) {
 
   if (!isMombasaCoastLocation(quote.location)) {
     return fail("Choose a location in the Mombasa service area.", 400, "ADDRESS_NOT_FOUND", true);
+  }
+
+  // A detour that cannot reach the terminus before the train is not a warning:
+  // the passenger would miss the train they are paying to catch.
+  const feasibility = assessTrainFeasibility({
+    direction,
+    detourMeters: quote.distanceMeters,
+    terminusArrivalBufferMinutes: cfg.terminusArrivalBufferMinutes,
+  });
+  if (feasibility.blocksBooking) {
+    return fail(feasibility.message ?? "This detour would miss the train.", 422, "OFFSTAGE_TRAIN_AT_RISK", true);
   }
 
   const nearestStageFare = getStageFareForVehicle({
@@ -196,7 +226,10 @@ export async function POST(req: NextRequest) {
     nearestStageName: quote.nearestStage.name,
     resolvedAddress: quote.resolvedAddress,
     suggestions: quote.suggestions,
-    warnings: quote.warnings,
+    warnings: [...quote.warnings, ...(feasibility.message ? [feasibility.message] : [])],
+    hailsUsed,
+    hailsLeft: Math.max(0, OFFSTAGE_MAX_HAILS_PER_TRIP - hailsUsed),
+    feasibility,
   };
 
   if (quoteCache.size >= 300) quoteCache.clear();

@@ -42,6 +42,7 @@ import PickupMap, { type MapPoint, type RideMapSelection } from "@/components/pa
 import { MapWorkspace } from "@/components/passenger/MapWorkspace";
 import { SgrMapCatalogue } from "@/components/passenger/sgr-map-catalogue";
 import { distanceKm, nearestConfiguredStage, type OffstageStage } from "@/lib/offstage-quote-core";
+import { OFFSTAGE_MAX_HAILS_PER_TRIP } from "@/lib/offstage-schedule";
 import {
   DatePicker,
   DotBadge,
@@ -503,6 +504,10 @@ export default function Home() {
         vehicleOptionId(trip.vehicle?.cabType ?? "", trip.capacity) !== selectedVehicleOptionId ||
         !trainKey || trip.train?.id !== trainKey || selectedPoint.route.id !== trip.routeId || loading || tripsStatus !== "ready" ||
         !trip.bookable || trip.seatsLeft < (charter ? trip.capacity : seats) || paymentCheckInFlight.current) return;
+    if (homePickup && !charter && offstageHailsFull) {
+      setBookingStartError(`This cab has already taken ${OFFSTAGE_MAX_HAILS_PER_TRIP} address hails on this run, the most it can take and still meet the train. Choose the SGR stage or another cab.`);
+      return;
+    }
     if (homePickup && !sgrAddress) {
       setBookingStartError("Type your location and confirm it, or pin it on the route, before continuing.");
       return;
@@ -733,6 +738,9 @@ export default function Home() {
     .sort((a, b) => a.fare - b.fare || a.trip.departureAt.localeCompare(b.trip.departureAt));
   const selectedTrip = eligibleTrips.find(({ trip }) => trip.id === preferredTripId)?.trip
     ?? eligibleTrips[0]?.trip;
+  // Address hails are capped per cab run so the cab still meets its train.
+  const offstageHailsLeft = selectedTrip?.offstageHailsLeft ?? OFFSTAGE_MAX_HAILS_PER_TRIP;
+  const offstageHailsFull = offstageHailsLeft <= 0;
   const farePreview = selectedTrip ? getTripFare(selectedTrip, seats, charter) : null;
 
   // A quote is only usable for the exact place and seat count it was priced
@@ -1653,14 +1661,22 @@ export default function Home() {
                       onChange={(event) => routeAddressChanged(event.target.value)}
                       placeholder="Hotel, estate, landmark or street"
                       className="h-11"
+                      disabled={offstageHailsFull}
                     />
+                    {selectedTrip && (
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                        {offstageHailsFull
+                          ? `This cab already has ${OFFSTAGE_MAX_HAILS_PER_TRIP} address hails on this run, the most one cab takes so it still makes the train. Choose the SGR stage or another cab.`
+                          : `${offstageHailsLeft} of ${OFFSTAGE_MAX_HAILS_PER_TRIP} address ${offstageHailsLeft === 1 ? "hail" : "hails"} left on this cab.`}
+                      </p>
+                    )}
                     <div className="flex flex-wrap items-center gap-2">
                       <Button
                         type="button"
                         variant="outline"
                         className="min-h-11 rounded-full"
                         onClick={() => void runOffstageQuote({ text: sgrAddressText })}
-                        disabled={offstageQuoteStatus === "loading" || sgrAddressText.trim().length < 6 || !selectedTrip}
+                        disabled={offstageHailsFull || offstageQuoteStatus === "loading" || sgrAddressText.trim().length < 6 || !selectedTrip}
                       >
                         {offstageQuoteStatus === "loading"
                           ? <Loader2 className="size-4 animate-spin" aria-hidden />
@@ -1671,6 +1687,7 @@ export default function Home() {
                         type="button"
                         variant={sgrPinPicking ? "default" : "ghost"}
                         className="min-h-11 rounded-full"
+                        disabled={offstageHailsFull}
                         onClick={() => {
                           if (sgrPinPicking) setSgrPinPicking(false);
                           else startOffstagePin();
