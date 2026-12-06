@@ -267,6 +267,7 @@ export default function Home() {
   const [bookingStartError, setBookingStartError] = useState<string | null>(null);
 
   const isAuthed = !!me?.session;
+  const isGuestSession = !!me?.passenger?.isGuest;
 
   const refreshTrips = useCallback(() => {
     setLoading(true);
@@ -300,6 +301,17 @@ export default function Home() {
     setTripsStatus("loading");
     setBookingStartError(null);
   }, [direction]);
+
+  // A guest's ride belongs to this browser visit. Clearing the cookie starts a
+  // fresh session instead of carrying the last ride into the next one.
+  async function startFreshGuestSession() {
+    try {
+      await api("/api/auth", { body: { step: "logout" } });
+    } catch {
+      // Reload regardless; the server session is what matters, not this toast.
+    }
+    window.location.reload();
+  }
 
   const loadMyBookings = useCallback(async () => {
     try {
@@ -1852,6 +1864,17 @@ export default function Home() {
                 <h3 className="flex items-center gap-1.5 text-sm font-medium">
                   <TicketIcon className="h-4 w-4" /> My bookings
                 </h3>
+                {isGuestSession && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
+                    <span>
+                      Guest session — this hold lasts for this visit only. Sign in to keep your
+                      rides on an account.
+                    </span>
+                    <Button type="button" size="sm" variant="ghost" className="h-8 shrink-0" onClick={() => void startFreshGuestSession()}>
+                      Start a fresh session
+                    </Button>
+                  </div>
+                )}
                 {myBookings.map((b) => (
                   <Card key={b.id} className={cn(b.isCharter && "border-violet-300 bg-violet-50/30", b.status === "awaiting_payment" && "border-amber-300 bg-amber-50/30")}>
                     <CardContent className="flex items-center justify-between gap-3 p-3">
@@ -1882,6 +1905,17 @@ export default function Home() {
                     </CardContent>
                   </Card>
                 ))}
+              </div>
+            )}
+            {isAuthed && !myBookingsLoadError && myBookings.length === 0 && (
+              <div className="space-y-1 pt-2 text-sm">
+                <h3 className="flex items-center gap-1.5 font-medium">
+                  <TicketIcon className="h-4 w-4" /> My bookings
+                </h3>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  No rides booked yet. Choose a stop and a train above, and your ride will appear
+                  here until it is completed.
+                </p>
               </div>
             )}
           </motion.div>

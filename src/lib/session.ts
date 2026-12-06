@@ -88,15 +88,19 @@ export async function getStaffConsoleSession() {
   return s?.role === "admin" ? { ...s, roles: ["admin", "compliance", "finance"] as const } : null;
 }
 
-export function passengerCookieOptions() {
-  return {
+export function passengerCookieOptions(scope: "account" | "visit" = "account") {
+  const base = {
     name: PASSENGER_COOKIE,
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax" as const,
     path: "/",
-    maxAge: 60 * 60 * 24 * 7, // 7 days
   };
+  // A guest session has no expiry date, so it ends with the browser session.
+  // Reopening the site as a signed-out visitor starts clean instead of
+  // inheriting the last ride; a signed-in account keeps its 7-day session and
+  // resumes checkout where it left off.
+  return scope === "visit" ? base : { ...base, maxAge: 60 * 60 * 24 * 7 };
 }
 
 export function adminCookieOptions() {

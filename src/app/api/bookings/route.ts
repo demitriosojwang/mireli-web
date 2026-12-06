@@ -49,6 +49,14 @@ async function hasStkPaymentMethod(): Promise<boolean> {
 export async function GET() {
   const session = await getPassengerSession();
   if (!session) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+  // Release abandoned unpaid holds before listing, so a stale "payment due"
+  // card cannot outlive the seat it reserved.
+  await expireUnpaidBookingReservations().catch(() => undefined);
+  const passenger = await db.passenger.findUnique({
+    where: { id: session.id },
+    select: { phone: true },
+  });
+  const guestSession = !!passenger?.phone.startsWith("guest-");
   const bookings = await db.booking.findMany({
     where: { passengerId: session.id },
     orderBy: { createdAt: "desc" },
@@ -62,6 +70,7 @@ export async function GET() {
   });
   const now = new Date();
   return NextResponse.json({
+    guestSession,
     bookings: bookings.map((b) => {
       const timelineTrip = b.trip ?? b.reservationTrip;
       return ({
@@ -113,7 +122,12 @@ export async function GET() {
       canCheckIn: b.status === "confirmed" && b.trip && ["scheduled", "locked"].includes(b.trip.status),
       refund: b.refunds.length ? { amount: b.refunds[0].amount, status: b.refunds[0].status, reason: b.refunds[0].reason } : null,
     });
-    }),
+    }).filter((row) =>
+      // A guest owns only what this visit can still act on: an unpaid hold that
+      // is still payable. Finished trips belong to the emailed ticket, not to a
+      // reused browser session.
+      !guestSession || row.status !== "awaiting_payment" || row.canPay,
+    ),
     now: now.toISOString(),
   });
 }

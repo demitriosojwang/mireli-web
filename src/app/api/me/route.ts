@@ -137,7 +137,10 @@ async function respondFor(
     activeCredits: credits.length,
   }, { headers: { "Cache-Control": "no-store" } });
   if (setCookie) {
-    res.cookies.set({ ...passengerCookieOptions(), value: encodeSession(session) });
+    // Guests get a browser-session cookie: no ride should follow an unsigned-in
+    // visitor into their next visit. Accounts keep the 7-day cookie (set on
+    // sign-in) so they can resume an unfinished booking.
+    res.cookies.set({ ...passengerCookieOptions("visit"), value: encodeSession(session) });
   }
   return res;
 }
