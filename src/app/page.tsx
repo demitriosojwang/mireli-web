@@ -26,7 +26,7 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import { api, useMe } from "@/lib/client";
+import { api, ApiError, useMe } from "@/lib/client";
 import { getApprovedCabReadinessLabel, getBookingCatalogueView, hasPublishedCustomerPoints, shouldLoadTrainTimetable, type CatalogueStatus } from "@/lib/booking-catalogue";
 import { fmtTime, ksh } from "@/lib/format";
 import { calculateSharedFare, DEFAULT_BOOKING_FEE_AMOUNT } from "@/lib/pricing";
@@ -41,7 +41,7 @@ import { PassengerPlaceLookup, type PassengerPlace } from "@/components/passenge
 import PickupMap, { type MapPoint, type RideMapSelection } from "@/components/passenger/PickupMap";
 import { MapWorkspace } from "@/components/passenger/MapWorkspace";
 import { SgrMapCatalogue } from "@/components/passenger/sgr-map-catalogue";
-import { nearestConfiguredStage, type OffstageStage } from "@/lib/offstage-quote-core";
+import { distanceKm, nearestConfiguredStage, type OffstageStage } from "@/lib/offstage-quote-core";
 import {
   DatePicker,
   DotBadge,
@@ -66,6 +66,7 @@ import {
   Train as TrainIcon,
   TrainFront,
   Plane,
+  Search,
   Users,
   Zap,
 } from "lucide-react";
@@ -149,6 +150,23 @@ function coastOf(routeName: string): "north" | "south" {
   return routeName.toLowerCase().includes("south") ? "south" : "north";
 }
 
+/** The amount a desired-location shared hail was quoted at before checkout. */
+type OffstageQuoteResponse = {
+  quoteToken: string;
+  expiresInSeconds: number;
+  tripId: string;
+  seats: number;
+  totalAmount: number;
+  surchargePerSeat: number;
+  distanceMeters: number;
+  nearestStageName: string;
+  latitude: number;
+  longitude: number;
+  resolvedAddress: string | null;
+  suggestions: { label: string; latitude: number; longitude: number }[];
+  warnings: string[];
+};
+
 export default function Home() {
   const { me } = useMe();
   const router = useRouter();
@@ -198,6 +216,10 @@ export default function Home() {
   const [sgrAddress, setSgrAddress] = useState<PassengerPlace | null>(null);
   const [sgrAddressText, setSgrAddressText] = useState("");
   const [sgrPinPicking, setSgrPinPicking] = useState(false);
+  const [offstageQuote, setOffstageQuote] = useState<OffstageQuoteResponse | null>(null);
+  const [offstageQuoteStatus, setOffstageQuoteStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [offstageQuoteError, setOffstageQuoteError] = useState<{ message: string; canPinOnRoute: boolean } | null>(null);
+  const offstageQuoteRequest = useRef<AbortController | null>(null);
   const [charter, setCharter] = useState(false);
   const [vehicleChoice, setVehicleChoice] = useState<{ key: string; optionId: string; category: VehicleCategory } | null>(null);
   const [preferredTripId, setPreferredTripId] = useState<string | null>(null);
@@ -479,7 +501,11 @@ export default function Home() {
         !trainKey || trip.train?.id !== trainKey || selectedPoint.route.id !== trip.routeId || loading || tripsStatus !== "ready" ||
         !trip.bookable || trip.seatsLeft < (charter ? trip.capacity : seats) || paymentCheckInFlight.current) return;
     if (homePickup && !sgrAddress) {
-      setBookingStartError("Choose your pickup or drop-off location on the map first.");
+      setBookingStartError("Type your location and confirm it, or pin it on the route, before continuing.");
+      return;
+    }
+    if (homePickup && !charter && !quoteApplies) {
+      setBookingStartError(offstageQuoteError?.message ?? "Check the amount for this location first — shared hail is priced from the nearest SGR stage on your route.");
       return;
     }
     if (homePickup && charter && !charterDestinationStage) {
@@ -532,6 +558,13 @@ export default function Home() {
         homePickup,
         homeAddress: homePickup ? sgrAddress?.address ?? "" : "",
         homeLocation: homePickup ? sgrAddress : null,
+        offstageQuote: homePickup && !charter && quoteApplies && offstageQuote ? {
+          token: offstageQuote.quoteToken,
+          totalAmount: offstageQuote.totalAmount,
+          nearestStageName: offstageQuote.nearestStageName,
+          distanceMeters: offstageQuote.distanceMeters,
+          warnings: offstageQuote.warnings,
+        } : null,
         useCredit: preflight.useCredit,
       });
       setSheetOpen(true);
@@ -698,10 +731,84 @@ export default function Home() {
   const selectedTrip = eligibleTrips.find(({ trip }) => trip.id === preferredTripId)?.trip
     ?? eligibleTrips[0]?.trip;
   const farePreview = selectedTrip ? getTripFare(selectedTrip, seats, charter) : null;
+
+  // A quote is only usable for the exact place and seat count it was priced
+  // for; anything else asks the server again before the passenger continues.
+  const quoteApplies = !!offstageQuote && !!sgrAddress && !!selectedTrip &&
+    offstageQuote.tripId === selectedTrip.id && offstageQuote.seats === seats &&
+    Math.abs(offstageQuote.latitude - sgrAddress.lat) < 1e-6 &&
+    Math.abs(offstageQuote.longitude - sgrAddress.lng) < 1e-6;
+
+  async function runOffstageQuote(input: { text?: string; place?: PassengerPlace }) {
+    if (!selectedPoint || !selectedTrip) return;
+    offstageQuoteRequest.current?.abort();
+    const controller = new AbortController();
+    offstageQuoteRequest.current = controller;
+    setOffstageQuoteStatus("loading");
+    setOffstageQuoteError(null);
+    try {
+      const result = await api<OffstageQuoteResponse>("/api/offstage-quote", {
+        body: {
+          routeId: selectedPoint.route.id,
+          tripId: selectedTrip.id,
+          direction,
+          stageId: selectedPoint.point.id,
+          seats,
+          ...(input.place
+            ? { location: { lat: input.place.lat, lng: input.place.lng } }
+            : { address: (input.text ?? "").trim() }),
+        },
+        signal: controller.signal,
+        timeoutMs: 20_000,
+      });
+      if (controller.signal.aborted) return;
+      setOffstageQuote(result);
+      setOffstageQuoteStatus("ready");
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setOffstageQuote(null);
+      setOffstageQuoteStatus("error");
+      setOffstageQuoteError({
+        message: error instanceof Error ? error.message : "We couldn't price that location.",
+        canPinOnRoute: error instanceof ApiError ? error.payload?.canPinOnRoute !== false : true,
+      });
+    }
+  }
+
+  function routeAddressChanged(value: string) {
+    setSgrAddressText(value);
+    setBookingStartError(null);
+    if (sgrAddress) setSgrAddress(null);
+    // The quote describes one exact place; editing the text drops it rather
+    // than letting a stale amount sit beside a different address.
+    setOffstageQuote(null);
+    setOffstageQuoteStatus("idle");
+    setOffstageQuoteError(null);
+  }
+
+  function confirmOffstageQuote(option?: { label: string; latitude: number; longitude: number }) {
+    const label = option?.label ?? offstageQuote?.resolvedAddress;
+    const lat = option?.latitude ?? offstageQuote?.latitude;
+    const lng = option?.longitude ?? offstageQuote?.longitude;
+    if (!label || lat === undefined || lng === undefined) return;
+    const place: PassengerPlace = { id: "private-address", name: "Route location", address: label, lat, lng };
+    setSgrAddress(place);
+    setSgrAddressText(label);
+    setSgrPinPicking(false);
+    setBookingStartError(null);
+    if (option) void runOffstageQuote({ place });
+  }
+
+  function startOffstagePin() {
+    setBookingStartError(null);
+    flushSync(() => setSgrPinPicking(true));
+    rideMapPanel.current?.scrollIntoView({ block: "start" });
+  }
+
   const showBookingAction = destinationType === "sgr" && bookingCatalogueView === "booking" &&
     journeyStepDone && Boolean(trainKey);
   const canContinue = Boolean(selectedTrip && tripsStatus === "ready" && !loading &&
-    (!homePickup || (sgrAddress && (!charter || charterDestinationStage))));
+    (!homePickup || (sgrAddress && (!charter || charterDestinationStage) && (charter || quoteApplies))));
 
   // A changed departure, quantity or address invalidates an in-flight review.
   useLayoutEffect(() => () => paymentCheckInFlight.current?.abort(), [
@@ -768,6 +875,7 @@ export default function Home() {
       lng,
     };
     selectSgrAddress(place);
+    void runOffstageQuote({ place });
   }
 
   const airportMode = destinationType === "airport";
@@ -923,8 +1031,10 @@ export default function Home() {
           summary={selectedVehicle && farePreview
             ? `${selectedVehicle.cabType} · ${charter || perRide ? "Private ride" : `${seats} ${seats === 1 ? "seat" : "seats"}`}`
             : "Choose an available vehicle"}
-          total={canContinue ? farePreview?.total ?? null : null}
-          estimate={addressStageEstimate}
+          total={canContinue
+            ? addressStageEstimate ? offstageQuote?.totalAmount ?? null : farePreview?.total ?? null
+            : null}
+          estimate={addressStageEstimate && !quoteApplies}
           busy={checkingPayment}
           disabled={!canContinue}
           onContinue={() => { if (selectedTrip && canContinue) void openBooking(selectedTrip); }}
@@ -1480,32 +1590,107 @@ export default function Home() {
                 )}
                 {homePickup && !charter && (
                   <div className="space-y-2 rounded-xl border bg-card p-3">
-                    <p className="text-xs font-semibold">
-                      Choose your {direction === "FROM_TERMINUS" ? "drop-off" : "pickup"} on the route
-                    </p>
-                    <Button
-                      type="button"
-                      variant={sgrPinPicking ? "default" : "outline"}
-                      className="min-h-11 rounded-full"
-                      onClick={() => {
-                        setBookingStartError(null);
-                        flushSync(() => setSgrPinPicking((picking) => !picking));
-                        if (!sgrPinPicking) rideMapPanel.current?.scrollIntoView({ block: "start" });
-                      }}
-                    >
-                      <MapPin className="size-4" aria-hidden />
-                      {sgrPinPicking
-                        ? "Tap the highlighted route"
-                        : sgrAddress
-                          ? "Change location on route"
-                          : `Pin ${direction === "FROM_TERMINUS" ? "drop-off" : "pickup"} on route`}
-                    </Button>
+                    <Label htmlFor="sgr-route-address" className="flex items-center gap-1 text-xs font-semibold">
+                      <Search className="size-3.5" aria-hidden />
+                      Type your {direction === "FROM_TERMINUS" ? "drop-off" : "pickup"} on this route
+                    </Label>
+                    <Input
+                      id="sgr-route-address"
+                      value={sgrAddressText}
+                      maxLength={200}
+                      autoComplete="street-address"
+                      onChange={(event) => routeAddressChanged(event.target.value)}
+                      placeholder="Hotel, estate, landmark or street"
+                      className="h-11"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="min-h-11 rounded-full"
+                        onClick={() => void runOffstageQuote({ text: sgrAddressText })}
+                        disabled={offstageQuoteStatus === "loading" || sgrAddressText.trim().length < 6 || !selectedTrip}
+                      >
+                        {offstageQuoteStatus === "loading"
+                          ? <Loader2 className="size-4 animate-spin" aria-hidden />
+                          : <Search className="size-4" aria-hidden />}
+                        {offstageQuoteStatus === "loading" ? "Checking the route…" : "Search this route"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant={sgrPinPicking ? "default" : "ghost"}
+                        className="min-h-11 rounded-full"
+                        onClick={() => {
+                          if (sgrPinPicking) setSgrPinPicking(false);
+                          else startOffstagePin();
+                        }}
+                      >
+                        <MapPin className="size-4" aria-hidden />
+                        {sgrPinPicking ? "Tap the highlighted route" : "or pin it on the map"}
+                      </Button>
+                    </div>
+
+                    {offstageQuoteError && (
+                      <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-2.5 text-xs leading-relaxed">
+                        <p>{offstageQuoteError.message}</p>
+                        {offstageQuoteError.canPinOnRoute && (
+                          <button type="button" onClick={startOffstagePin} className="mt-1 min-h-9 font-semibold text-primary underline">
+                            Pin on the route instead
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {offstageQuote && (
+                      <div className="space-y-1.5 rounded-lg border bg-background/70 p-2.5 text-xs leading-relaxed">
+                        <p className="font-medium">
+                          {quoteApplies
+                            ? `Confirmed: ${sgrAddress?.address ?? offstageQuote.resolvedAddress ?? "this location"}`
+                            : `Matched: ${offstageQuote.resolvedAddress ?? "the place you typed"}`}
+                        </p>
+                        <p className="text-muted-foreground">
+                          {distanceKm(offstageQuote.distanceMeters)} km from {offstageQuote.nearestStageName} · KSh {offstageQuote.surchargePerSeat} per seat
+                        </p>
+                        <p className="font-bold tabular-nums text-primary">
+                          Total {ksh(offstageQuote.totalAmount)} · {offstageQuote.seats} {offstageQuote.seats === 1 ? "seat" : "seats"}
+                        </p>
+                        {offstageQuote.warnings.map((warning) => (
+                          <p key={warning} className="text-amber-900">{warning}</p>
+                        ))}
+                        {!quoteApplies && (
+                          <div className="space-y-1 pt-1">
+                            <Button type="button" size="sm" className="min-h-9 rounded-full" onClick={() => confirmOffstageQuote()}>
+                              Use this address
+                            </Button>
+                            {offstageQuote.suggestions.length > 0 && (
+                              <div>
+                                <p className="mt-1 text-muted-foreground">Not this place? Choose another match:</p>
+                                <ul className="divide-y">
+                                  {offstageQuote.suggestions.map((suggestion) => (
+                                    <li key={`${suggestion.latitude},${suggestion.longitude}`}>
+                                      <button
+                                        type="button"
+                                        className="min-h-9 w-full py-1 text-left font-medium text-primary underline"
+                                        onClick={() => confirmOffstageQuote(suggestion)}
+                                      >
+                                        {suggestion.label}
+                                      </button>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <p role="status" className="text-[11px] leading-relaxed text-muted-foreground">
                       {sgrPinPicking
                         ? "The route is loading. Choose a point along the highlighted line; locations away from it are rejected."
-                        : sgrAddress
-                          ? "Location selected on the route. The fare is calculated from the nearest approved stage and the road distance to this pin."
-                          : "Shared hail locations must follow this trip's route. The app calculates the extra distance from the nearest approved stage."}
+                        : quoteApplies
+                          ? "Location confirmed on the route. The fare uses the nearest approved stage plus the road distance to this point."
+                          : "Shared hail locations must follow this trip's route. Search for the place, confirm the match, or pin it."}
                     </p>
                   </div>
                 )}
@@ -1521,7 +1706,18 @@ export default function Home() {
                       <p className="text-sm font-semibold">Passengers</p>
                       <p className="text-xs text-muted-foreground">Up to {seatCap} bookable {seatCap === 1 ? "seat" : "seats"}</p>
                     </div>
-                    <SeatStepper value={seats} onChange={setSeats} min={1} max={seatCap} />
+                    <SeatStepper
+                      value={seats}
+                      onChange={(next) => {
+                        setSeats(next);
+                        // The locked quote priced a seat count; a change needs a fresh quote.
+                        setOffstageQuote(null);
+                        setOffstageQuoteStatus("idle");
+                        setOffstageQuoteError(null);
+                      }}
+                      min={1}
+                      max={seatCap}
+                    />
                     {me?.passenger?.isGuest && seats > 1 && (
                       <p className="w-full text-xs text-muted-foreground">Sign in to reserve more than one seat.</p>
                     )}
@@ -1556,7 +1752,9 @@ export default function Home() {
                   <div className="flex items-center justify-between gap-3 border-y py-2 text-sm">
                     <span className="font-medium">{addressStageEstimate ? "Amount due" : "Amount to pay"}</span>
                     <span className="font-bold tabular-nums text-primary">
-                      {addressStageEstimate ? "Quoted before payment" : ksh(farePreview.total)}
+                      {addressStageEstimate
+                        ? quoteApplies && offstageQuote ? ksh(offstageQuote.totalAmount) : "Quoted before payment"
+                        : ksh(farePreview.total)}
                     </span>
                   </div>
                 )}

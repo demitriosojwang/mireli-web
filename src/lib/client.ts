@@ -58,6 +58,20 @@ export class ApiTimeoutError extends Error {
   }
 }
 
+/** A failed API call. Extra server hints (a code, whether a pin is allowed)
+ *  stay available so screens can offer the right next step. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+    readonly payload?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 export async function api<T = unknown>(
   path: string,
   options?: { method?: string; body?: unknown; signal?: AbortSignal; timeoutMs?: number }
@@ -94,7 +108,13 @@ export async function api<T = unknown>(
       return {};
     });
     if (!res.ok) {
-      throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+      const payload = data as Record<string, unknown>;
+      throw new ApiError(
+        typeof payload.error === "string" ? payload.error : `Request failed (${res.status})`,
+        res.status,
+        typeof payload.code === "string" ? payload.code : undefined,
+        payload,
+      );
     }
     return data as T;
   } catch (error) {

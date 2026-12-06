@@ -91,6 +91,14 @@ export interface BookingDraft {
   homePickup: boolean;
   homeAddress: string;
   homeLocation: PassengerPlace | null;
+  /** Shared-hail amount already quoted on the planner, with its checkout token. */
+  offstageQuote?: {
+    token: string;
+    totalAmount: number;
+    nearestStageName: string;
+    distanceMeters: number;
+    warnings: string[];
+  } | null;
   useCredit: boolean;
 }
 
@@ -199,7 +207,11 @@ function BookingSheetContent({
     origin: toTerminus ? addressQuery : stationQuery,
     destination: toTerminus ? stationQuery : addressQuery,
   }) : null;
-  const [locationQuoteConsent, setLocationQuoteConsent] = useState(false);
+  // A planner quote already carries the passenger's consent for that lookup.
+  const [locationQuoteConsent, setLocationQuoteConsent] = useState(!!draft?.offstageQuote);
+  // The planner's quote covers this exact address; editing the address drops it
+  // and the server quotes again when the booking is created.
+  const [lockedQuote, setLockedQuote] = useState(draft?.offstageQuote ?? null);
   const [useCredit, setUseCredit] = useState(draft?.useCredit || false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -272,7 +284,8 @@ function BookingSheetContent({
           homeLocation: draft.homePickup && addressPlace
             ? { lat: addressPlace.lat, lng: addressPlace.lng }
             : undefined,
-          locationQuoteConsent: offstageShared && locationQuoteConsent,
+          locationQuoteConsent: offstageShared && (locationQuoteConsent || !!lockedQuote),
+          offstageQuoteToken: offstageShared && lockedQuote ? lockedQuote.token : undefined,
           seats: draft.charter ? 1 : draft.seats,
           isCharter: draft.charter,
           applyCredit: useCredit && creditBalance > 0,
@@ -344,7 +357,7 @@ function BookingSheetContent({
                   Amount to pay
                 </div>
                 <div className="text-lg font-bold tabular-nums text-primary">
-                  {offstageShared ? "Quoted before payment" : ksh(cashDue)}
+                  {lockedQuote ? ksh(lockedQuote.totalAmount) : offstageShared ? "Quoted before payment" : ksh(cashDue)}
                 </div>
               </div>
             </div>
@@ -471,6 +484,7 @@ function BookingSheetContent({
                     onChange={(e) => {
                       setHomeAddress(e.target.value);
                       setAddressPlace(null);
+                      setLockedQuote(null);
                       onAddressPreview?.(null);
                       setLocationQuoteConsent(false);
                     }}
@@ -496,7 +510,7 @@ function BookingSheetContent({
                     setHomeAddress(place.address);
                     setAddressPlace(place);
                     onAddressPreview?.(place);
-                  }} disabled={offstageShared && !locationQuoteConsent} />
+                  }} disabled={offstageShared && !locationQuoteConsent && !lockedQuote} />
                   {addressDirections && <a className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline"
                     href={`https://www.google.com/maps/dir/?${addressDirections}`} target="_blank" rel="noreferrer">Open directions</a>}
                 </div>
@@ -613,9 +627,24 @@ function BookingSheetContent({
               <div className="space-y-2 rounded-lg border bg-card p-3 text-sm">
                 {offstageShared ? (
                   <>
-                    <p className="leading-relaxed text-muted-foreground" role="status">
-                      Enter your desired {trip.direction === "FROM_TERMINUS" ? "drop-off" : "pickup"} address to calculate the amount due. You’ll see the final amount before M-Pesa opens.
-                    </p>
+                    {lockedQuote ? (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-medium">Amount to pay now</span>
+                          <span className="text-sm font-bold tabular-nums text-primary">{ksh(lockedQuote.totalAmount)}</span>
+                        </div>
+                        <p className="leading-relaxed text-muted-foreground" role="status">
+                          Quoted from {lockedQuote.nearestStageName} · {(lockedQuote.distanceMeters / 1000).toFixed(1)} km by road. The amount is held while you pay.
+                        </p>
+                        {lockedQuote.warnings.map((warning) => (
+                          <p key={warning} className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-amber-950">{warning}</p>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="leading-relaxed text-muted-foreground" role="status">
+                        Enter your desired {trip.direction === "FROM_TERMINUS" ? "drop-off" : "pickup"} address to calculate the amount due. You’ll see the final amount before M-Pesa opens.
+                      </p>
+                    )}
                     {creditBalance > 0 && (
                       <label className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2">
                         <Checkbox checked={useCredit} onCheckedChange={(v) => setUseCredit(v === true)} className="mt-0.5" />
@@ -661,10 +690,12 @@ function BookingSheetContent({
                 </p>
               ) : (
                 <Button variant="accent" className="h-11 w-full" disabled={busy || !draft.stageId || !detailsOk ||
-                  (draft.homePickup && homeAddress.trim().length < 5) || (draft.homePickup && !addressPlace) || (offstageShared && !locationQuoteConsent)} onClick={confirm}>
+                  (draft.homePickup && homeAddress.trim().length < 5) || (draft.homePickup && !addressPlace) || (offstageShared && !locationQuoteConsent && !lockedQuote)} onClick={confirm}>
                   {busy ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : offstageShared ? (
+                  ) : lockedQuote ? (
+                    `Continue · ${ksh(lockedQuote.totalAmount)} due`
+                  ) : offstageShared && !lockedQuote ? (
                     "Get exact amount due"
                   ) : isCharter ? (
                     `Continue · ${ksh(cashDue)} due`

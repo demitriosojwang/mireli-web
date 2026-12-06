@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getPassengerSession } from "@/lib/session";
@@ -13,10 +12,12 @@ import { calculateCharterFare, calculateCharterPlatformShare, calculateStageChar
 import { calculateCharterVat } from "@/lib/charter-vat";
 import { calculateBookingFeeAmount, calculateSharedFare, calculateSharedOffstageFare } from "@/lib/pricing";
 import { isOffstageQuoteRouteEnabled, OffstageQuoteError, quoteOffstageAddress, quoteOffstageCoordinate } from "@/lib/offstage-quote";
+import { checkOffstageQuoteRateLimit } from "@/lib/offstage-quote-rate-limit";
+import { verifyOffstageQuote } from "@/lib/offstage-quote-token";
 import { getApprovedStageFare } from "@/lib/fare-catalogue";
 import { bookingFeePerUnit, bookingFeeUnits, getStageFareForVehicle, isPerRideVehicle } from "@/lib/vehicle-fares";
 import { vehicleCategoryFromCabType } from "@/lib/vehicle-types";
-import { isMombasaCoastLocation, isValidGeoLocation, nearestConfiguredStage, OFFSTAGE_ROUTE_CORRIDOR_METERS } from "@/lib/offstage-quote-core";
+import { isMombasaCoastLocation, isValidGeoLocation, nearestConfiguredStage, OFFSTAGE_MAX_ROAD_DISTANCE_METERS, OFFSTAGE_ROUTE_CORRIDOR_METERS } from "@/lib/offstage-quote-core";
 import { expireUnpaidBookingReservations } from "@/lib/unpaid-booking-expiry";
 import { assertPassengerPiiEncryptionReady, encryptPassengerIdNumber } from "@/lib/passenger-pii";
 import { MIRELI_SUPPORT_PHONE_E164 } from "@/lib/support";
@@ -41,32 +42,6 @@ async function hasStkPaymentMethod(): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-/** Cost guard for the two paid Location calls needed by an off-stage quote. */
-async function checkOffstageQuoteRateLimit(passengerId: string): Promise<"ok" | "limited"> {
-  const now = Date.now();
-  const windowMs = 60_000;
-  const bucket = Math.floor(now / windowMs);
-  const passengerHash = createHash("sha256").update(passengerId).digest("hex").slice(0, 32);
-  const [passenger, global] = await Promise.all([
-    db.driverRateLimit.upsert({
-      where: { key: `offstage-quote:passenger:${passengerHash}:${bucket}` },
-      create: { key: `offstage-quote:passenger:${passengerHash}:${bucket}`, expiresAt: new Date(now + windowMs) },
-      update: { count: { increment: 1 } },
-    }),
-    db.driverRateLimit.upsert({
-      where: { key: `offstage-quote:global:${bucket}` },
-      create: { key: `offstage-quote:global:${bucket}`, expiresAt: new Date(now + windowMs) },
-      update: { count: { increment: 1 } },
-    }),
-  ]);
-  if (global.count === 1) {
-    await db.driverRateLimit.deleteMany({
-      where: { key: { startsWith: "offstage-quote:" }, expiresAt: { lt: new Date(now - windowMs) } },
-    }).catch(() => undefined);
-  }
-  return passenger.count > 3 || global.count > 60 ? "limited" : "ok";
 }
 
 /** My bookings */
@@ -157,6 +132,7 @@ export async function POST(req: NextRequest) {
     homeAddress,
     homeLocation,
     locationQuoteConsent,
+    offstageQuoteToken,
     seats = 1,
     isCharter = false,
     applyCredit = false,
@@ -355,16 +331,40 @@ export async function POST(req: NextRequest) {
   let platformFeeAmount = 0;
   let homeSurcharge = 0;
   let offstageQuote: { distanceMeters: number; surchargePerSeat: number; vatMinor: number } | null = null;
+  // A token locks the amount the passenger already reviewed. It only carries
+  // the trusted stage position and road distance; the fare is recomputed here
+  // from the current approved stage fare, so it cannot set a price.
+  let offstageQuoteLocked = false;
   if (homePickup && !isCharter) {
+    const verified = typeof offstageQuoteToken === "string" ? verifyOffstageQuote(offstageQuoteToken) : null;
+    const lockedDistance = verified && verified.routeId === route.id && verified.tripId === tripId &&
+      verified.journeyStageId === stage.id && verified.direction === direction &&
+      verified.distanceMeters > 0 && verified.distanceMeters <= OFFSTAGE_MAX_ROAD_DISTANCE_METERS &&
+      isMombasaCoastLocation({ latitude: verified.latitude, longitude: verified.longitude })
+      ? verified : null;
+    const lockedStage = lockedDistance
+      ? route.stages.find((candidate) => candidate.id === lockedDistance.nearestStageId && candidate.order > 0)
+      : undefined;
+    if (lockedDistance && lockedStage) {
+      stage = lockedStage;
+      offstageDestination = { latitude: lockedDistance.latitude, longitude: lockedDistance.longitude };
+      offstageQuoteLocked = true;
+    }
     try {
-      if (await checkOffstageQuoteRateLimit(session.id) === "limited") {
+      if (!offstageQuoteLocked && await checkOffstageQuoteRateLimit(session.id) === "limited") {
         return NextResponse.json({ error: "Too many address quotes in a short time. Please wait a minute and try again." }, { status: 429 });
       }
-      const quote = offstageDestination
-        ? await quoteOffstageCoordinate(route.id, stage.id, offstageDestination, route.stages, direction)
-        : await quoteOffstageAddress(route.id, String(homeAddress).trim(), stage.id, route.stages, direction);
-      offstageDestination = quote.location;
-      stage = quote.nearestStage;
+      let quotedDistance: number;
+      if (offstageQuoteLocked && lockedDistance) {
+        quotedDistance = lockedDistance.distanceMeters;
+      } else {
+        const quote: Awaited<ReturnType<typeof quoteOffstageCoordinate>> = offstageDestination
+          ? await quoteOffstageCoordinate(route.id, stage.id, offstageDestination, route.stages, direction)
+          : await quoteOffstageAddress(route.id, String(homeAddress).trim(), stage.id, route.stages, direction);
+        offstageDestination = quote.location;
+        stage = quote.nearestStage;
+        quotedDistance = quote.distanceMeters;
+      }
       const nearestStageFare = getStageFareForVehicle({
         stageName: stage.name,
         cabType: selectedTrip.driver?.cabType,
@@ -376,19 +376,21 @@ export async function POST(req: NextRequest) {
       }
       const quoteFare = calculateSharedOffstageFare(
         nearestStageFare,
-        quote.distanceMeters,
+        quotedDistance,
         tripSeats,
         feePerUnit,
       );
       fare = calculateSharedFare(nearestStageFare, selectedTrip.capacity, tripSeats);
       platformFeeAmount = quoteFare.platformFeeAmount;
       homeSurcharge = quoteFare.totalSurcharge;
-      offstageQuote = { distanceMeters: quote.distanceMeters, surchargePerSeat: quoteFare.surchargePerSeat, vatMinor: quoteFare.vatMinor };
+      offstageQuote = { distanceMeters: quotedDistance, surchargePerSeat: quoteFare.surchargePerSeat, vatMinor: quoteFare.vatMinor };
     } catch (error) {
       if (error instanceof OffstageQuoteError) {
         const response = error.code === "OFFSTAGE_NOT_ENABLED"
           ? { status: 409, error: "Off-stage shared rides are not enabled for this route yet. Choose the designated SGR stage." }
-          : error.code === "ADDRESS_NOT_FOUND"
+            : error.code === "ADDRESS_TOO_FAR"
+              ? { status: 422, error: `That address is beyond the ${OFFSTAGE_MAX_ROAD_DISTANCE_METERS / 1000} km shared-hail limit from the nearest SGR stage. Choose somewhere closer to the route.` }
+            : error.code === "ADDRESS_NOT_FOUND"
             ? { status: 400, error: "We couldn't locate that address in the service area. Check it and try again." }
             : error.code === "LOCATION_OFF_ROUTE"
               ? { status: 422, error: `Choose a pickup or drop-off pin within ${OFFSTAGE_ROUTE_CORRIDOR_METERS} metres of the selected SGR route.` }
@@ -615,7 +617,7 @@ export async function POST(req: NextRequest) {
     action: isCharter ? "booking.create.charter" : "booking.create",
     entity: "booking",
     entityId: booking.id,
-    metadata: { code: booking.code, total, platformFeeAmount, vatAmount, vatInclusive, creditApplied, cashDue, allocation: allocation.note, passengerName: fullName, passengerPhone: phone, passengerNationality: nationality, passengerGender: gender },
+    metadata: { code: booking.code, total, platformFeeAmount, vatAmount, vatInclusive, creditApplied, cashDue, allocation: allocation.note, passengerName: fullName, passengerPhone: phone, passengerNationality: nationality, passengerGender: gender, offstage: offstageQuote ? { locked: offstageQuoteLocked, distanceMeters: offstageQuote.distanceMeters, surchargePerSeat: offstageQuote.surchargePerSeat } : undefined },
   });
 
   // Fully covered by credit? Confirm immediately — no cash ever moves.

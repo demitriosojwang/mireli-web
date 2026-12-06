@@ -4,6 +4,7 @@ import {db} from "@/lib/db";
 import {DriverError,integer,text} from "./errors";
 import {evaluateDriverApplication} from "./eligibility";
 import {settleCompletedTrip} from "@/lib/money";
+import {sharedAddressBrief} from "@/lib/address-privacy";
 
 const visibleStatuses=["confirmed","boarded","completed","no_show"];
 const conflict=()=>new DriverError(409,"TRIP_CHANGED","This assignment changed. Refresh before continuing.");
@@ -27,7 +28,14 @@ function tripDto(t:TripRecord,driverId:string,eligible:boolean) {
     stages:t.route.stages.map(s=>({id:s.id,order:s.order,name:s.name,latitude:s.lat,longitude:s.lng})),
     passengers:active&&eligible?visibleBookings.map(b=>({id:b.id,name:b.passengerName||b.passenger.name||"Passenger",seats:b.seats,status:b.status,
       ...boardingCounts(b),stageId:b.stageId,stageName:b.stageName,homePickup:b.homePickup,homeAddress:contact?b.homeAddress:null,
+      // Shared rides only ever show co-riders the area, never the street number
+      // of another passenger's door; the exact address stays in homeAddress.
+      homeAddressBrief:contact&&b.homePickup?sharedAddressBrief(b.homeAddress):null,
       homeLocation:contact&&b.homePickup&&b.homeLat!==null&&b.homeLng!==null?{lat:b.homeLat,lng:b.homeLng}:null,
+      // One tap hands the exact door to the phone's own navigation app.
+      dropoffNavigationUrl:contact&&b.homePickup&&b.homeLat!==null&&b.homeLng!==null
+        ?`https://www.google.com/maps/dir/?api=1&destination=${b.homeLat},${b.homeLng}&travelmode=driving`
+        :null,
       phone:contact?(b.passengerPhone||b.passenger.phone):null})):[],
     // Boarding codes are supplied by passengers, never returned on the manifest.
     contactAvailable:contact};

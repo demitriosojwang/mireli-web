@@ -21,6 +21,14 @@ const MOMBASA_COAST_BOUNDS = {
 /** Map pins may sit slightly beside a road centerline while still being on route. */
 export const OFFSTAGE_ROUTE_CORRIDOR_METERS = 500;
 
+/**
+ * Shared-hail boundaries. Beyond the maximum the detour stops making sense for
+ * a pooled seat (and the driver can no longer keep the SGR timetable); beyond
+ * the long-detour line we quote, but warn the passenger.
+ */
+export const OFFSTAGE_MAX_ROAD_DISTANCE_METERS = 20_000;
+export const OFFSTAGE_LONG_DETOUR_METERS = 8_000;
+
 export function isMombasaCoastLocation(location: GeoLocation): boolean {
   return isValidGeoLocation(location) &&
     location.latitude >= MOMBASA_COAST_BOUNDS.minLat && location.latitude <= MOMBASA_COAST_BOUNDS.maxLat &&
@@ -68,6 +76,103 @@ function haversineMeters(stage: Pick<OffstageStage, "lat" | "lng">, location: Ge
   const haversine = Math.sin(dLat / 2) ** 2 + Math.cos(startLat) * Math.cos(endLat) * Math.sin(dLng / 2) ** 2;
   const bounded = Math.min(1, Math.max(0, haversine));
   return 6_371_000 * 2 * Math.atan2(Math.sqrt(bounded), Math.sqrt(1 - bounded));
+}
+
+/** Distance rounded to a readable kilometre figure, e.g. 2.4. */
+export function distanceKm(distanceMeters: number): string {
+  return (Math.max(0, distanceMeters) / 1000).toFixed(1);
+}
+
+/**
+ * How far along the route (in metres from its start) the closest point to a
+ * location sits. Used to compare stops and pins by route position instead of
+ * straight-line distance, so a stage across a creek is not treated as nearer
+ * than one the cab actually passes first.
+ */
+export function routeOffsetMeters(
+  location: GeoLocation,
+  route: readonly (readonly [number, number])[],
+): number | null {
+  if (!isValidGeoLocation(location) || route.length < 2 || route.length > 16_000) return null;
+  if (!route.every(([longitude, latitude]) =>
+    Number.isFinite(longitude) && Number.isFinite(latitude) &&
+    longitude >= -180 && longitude <= 180 && latitude >= -90 && latitude <= 90)) {
+    return null;
+  }
+
+  const earthRadius = 6_371_000;
+  const radians = (degrees: number) => degrees * Math.PI / 180;
+  const longitudeScale = Math.cos(radians(location.latitude));
+  const project = (longitude: number, latitude: number) => ({
+    x: earthRadius * radians(longitude) * longitudeScale,
+    y: earthRadius * radians(latitude),
+  });
+  const pin = project(location.longitude, location.latitude);
+  let travelled = 0;
+  let closest = Number.POSITIVE_INFINITY;
+  let offset = 0;
+
+  for (let index = 1; index < route.length; index += 1) {
+    const start = project(route[index - 1][0], route[index - 1][1]);
+    const end = project(route[index][0], route[index][1]);
+    const segmentX = end.x - start.x;
+    const segmentY = end.y - start.y;
+    const segmentLength = Math.hypot(segmentX, segmentY);
+    if (!Number.isFinite(segmentLength)) return null;
+    const projection = segmentLength === 0
+      ? 0
+      : Math.max(0, Math.min(1, ((pin.x - start.x) * segmentX + (pin.y - start.y) * segmentY) / (segmentLength * segmentLength)));
+    const deltaX = pin.x - (start.x + projection * segmentX);
+    const deltaY = pin.y - (start.y + projection * segmentY);
+    const distance = Math.hypot(deltaX, deltaY);
+    if (distance < closest) {
+      closest = distance;
+      offset = travelled + projection * segmentLength;
+    }
+    travelled += segmentLength;
+  }
+
+  return closest === Number.POSITIVE_INFINITY ? null : offset;
+}
+
+/**
+ * The stage a shared hail is priced from: the stop nearest the pin *along the
+ * selected route*, not the nearest straight line. Falls back to straight-line
+ * proximity when the route geometry is unusable.
+ */
+export function nearestStageAlongRoute(
+  stages: OffstageStage[],
+  location: GeoLocation,
+  route: readonly (readonly [number, number])[],
+): OffstageStage | null {
+  const configured = stages.filter((stage) => isQuotableOffstageStage(stage));
+  if (configured.length === 0) return null;
+  const pinOffset = routeOffsetMeters(location, route);
+  if (pinOffset === null) return nearestConfiguredStage(configured, location);
+
+  let best: { stage: OffstageStage; gap: number; straight: number } | null = null;
+  for (const stage of configured) {
+    const stageOffset = routeOffsetMeters({ latitude: stage.lat, longitude: stage.lng }, route);
+    if (stageOffset === null) continue;
+    const gap = Math.abs(stageOffset - pinOffset);
+    const straight = haversineMeters(stage, location);
+    if (!best || gap < best.gap - 1 || (Math.abs(gap - best.gap) <= 1 && straight < best.straight)) {
+      best = { stage, gap, straight };
+    }
+  }
+  return best?.stage ?? nearestConfiguredStage(configured, location);
+}
+
+/** Warnings shown with a quote; an empty list means the detour is ordinary. */
+export function offstageDistanceWarnings(distanceMeters: number): string[] {
+  if (!Number.isSafeInteger(distanceMeters) || distanceMeters <= 0) return [];
+  if (distanceMeters > OFFSTAGE_MAX_ROAD_DISTANCE_METERS) {
+    return [`That address is ${distanceKm(distanceMeters)} km from the nearest SGR stage. Shared hail stops at ${distanceKm(OFFSTAGE_MAX_ROAD_DISTANCE_METERS)} km — choose a point closer to the route.`];
+  }
+  if (distanceMeters > OFFSTAGE_LONG_DETOUR_METERS) {
+    return [`Long detour: ${distanceKm(distanceMeters)} km from the nearest SGR stage. The driver still has to reach the train, so expect a short wait or a call before pickup.`];
+  }
+  return [];
 }
 
 /** Shortest distance from a coastal point to a route line, in meters. */

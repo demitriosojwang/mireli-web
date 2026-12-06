@@ -85,6 +85,7 @@ vi.mock("@/lib/nairobi-time", () => ({
 
 import { POST } from "@/app/api/bookings/route";
 import { decryptPassengerIdNumber, isEncryptedPassengerIdNumber } from "@/lib/passenger-pii";
+import { signOffstageQuote } from "@/lib/offstage-quote-token";
 
 const request = (body: unknown) => new NextRequest("https://mireli.test/api/bookings", {
   method: "POST",
@@ -722,6 +723,75 @@ describe("booking creation with no driver supply", () => {
         homeLat: -5,
         homeLng: 39.71,
         charterPricingMode: "address_premium",
+      }),
+    }));
+  });
+
+  it("honours a locked shared-hail quote without paying for another location lookup", async () => {
+    vi.stubEnv("SESSION_SECRET", "test-session-secret-that-is-long-enough");
+    mocks.passengerFindUnique.mockResolvedValue({ id: "passenger-1", phone: "+254712345678" });
+    mocks.isOffstageQuoteRouteEnabled.mockReturnValue(true);
+    mocks.routeFindUnique.mockResolvedValue({
+      id: "route-1",
+      active: true,
+      stages: [
+        { id: "stage-1", name: "Nyali", order: 1, fare: 430, homeSurcharge: 0, lat: -4.02, lng: 39.71 },
+        { id: "stage-nearest", name: "Nyali Centre", order: 2, fare: 430, homeSurcharge: 0, lat: -4.03, lng: 39.70 },
+      ],
+    });
+    mocks.bookingFindUnique.mockResolvedValue({
+      id: "booking-1",
+      code: "MR-ABC123",
+      status: "awaiting_payment",
+      fareAmount: 730,
+      platformFeeAmount: 50,
+      homeSurcharge: 250,
+      creditApplied: 0,
+      cashDue: 730,
+      stageName: "Nyali Centre",
+      seats: 1,
+      isCharter: false,
+      passengerName: "Amina Wanjiru",
+      passengerPhone: "+254712345678",
+      allocationNote: "Allocated",
+      trip: null,
+      reservationTrip: {
+        id: "trip-1",
+        departureAt: new Date("2026-10-16T09:00:00.000Z"),
+        status: "scheduled",
+        route: { name: "Route 1" },
+        driver: { name: "Driver", plate: "KAA 123A", phone: "+254712345678" },
+      },
+      ledgerEntry: null,
+    });
+    const token = signOffstageQuote({
+      routeId: "route-1",
+      tripId: "trip-1",
+      direction: "FROM_TERMINUS",
+      journeyStageId: "stage-1",
+      nearestStageId: "stage-nearest",
+      latitude: -4.03,
+      longitude: 39.7,
+      distanceMeters: 10_000,
+    });
+
+    await POST(request(validBookingBody({
+      homePickup: true,
+      homeAddress: "10 Beach Road, Nyali",
+      locationQuoteConsent: true,
+      offstageQuoteToken: token,
+    })));
+
+    expect(mocks.quoteOffstageAddress).not.toHaveBeenCalled();
+    expect(mocks.quoteOffstageCoordinate).not.toHaveBeenCalled();
+    expect(mocks.driverRateLimitUpsert).not.toHaveBeenCalled();
+    expect(mocks.bookingCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        stageId: "stage-nearest",
+        homeLat: -4.03,
+        homeLng: 39.7,
+        homeSurcharge: 250,
+        fareAmount: 730,
       }),
     }));
   });
