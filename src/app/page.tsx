@@ -528,7 +528,9 @@ export default function Home() {
       return;
     }
     if (homePickup && !quoteApplies) {
-      setBookingStartError(offstageQuoteError?.message ?? "Check the amount for this location first — shared hail is priced from the nearest SGR stage on your route.");
+      setBookingStartError(offstageQuoteError?.message ?? (charter
+        ? "Confirm the destination price first — the charter total depends on the measured detour."
+        : "Check the amount for this location first — shared hail is priced from the nearest SGR stage on your route."));
       return;
     }
     if (homePickup && charter && !charterDestinationStage) {
@@ -1697,7 +1699,8 @@ export default function Home() {
                         : sgrAddress
                           ? `${sgrAddress.address}. ${quoteApplies && offstageQuote?.charter
                             ? `${ksh(offstageQuote.totalAmount)} for the whole vehicle · ${distanceKm(offstageQuote.distanceMeters)} km detour at KSh ${offstageQuote.surchargePerSeat} per seat.`
-                            : offstageQuoteStatus === "loading" ? "Measuring the detour and pricing your destination…" : "Pricing that destination…"}`
+                            : offstageQuoteError?.message
+                              ?? (offstageQuoteStatus === "loading" ? "Measuring the detour and pricing your destination…" : "Pick the place again to price its detour.")}`
                           : "Search for a place or pin your destination anywhere on the map."}
                     </p>
                   </div>
