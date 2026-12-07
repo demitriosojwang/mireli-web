@@ -9,11 +9,14 @@ import {
   hasQuotableOffstageStages,
   isMombasaCoastLocation,
   nearestOffstageStage,
+  nearestConfiguredStage,
   nearestStageAlongRoute,
   OFFSTAGE_FALLBACK_NOTE,
   OFFSTAGE_LONG_DETOUR_METERS,
   OFFSTAGE_MAX_ROAD_DISTANCE_METERS,
   OFFSTAGE_ROUTE_CORRIDOR_METERS,
+  charterDistanceWarnings,
+  isValidGeoLocation,
   offstageDistanceWarnings,
 } from "@/lib/offstage-quote-core";
 import { PASSENGER_TERMINUS } from "@/lib/passenger-terminus";
@@ -332,6 +335,88 @@ export function describeOffstageQuoteError(error: OffstageQuoteError): { message
     case "QUOTE_UNAVAILABLE":
       return { message: "We couldn't calculate the distance quote just now. Try again, or pin on the route.", canPinOnRoute: true };
   }
+}
+
+/**
+ * Charter quotes measure the same stage-to-door road distance as a shared hail,
+ * but a charter buys the whole vehicle: it is not tied to the route corridor,
+ * has no shared-hail distance cap, consumes no hail slot, and may leave the
+ * Mombasa service area.
+ */
+async function evaluateCharterLocation(
+  routeId: string,
+  journeyStageId: string,
+  location: GeoLocation,
+  stages: OffstageStage[],
+  direction: "FROM_TERMINUS" | "TO_TERMINUS",
+): Promise<Omit<OffstageQuote, "resolvedAddress" | "suggestions">> {
+  await requireJourneyStage(routeId, journeyStageId, stages);
+  if (!isValidGeoLocation(location)) throw new OffstageQuoteError("ADDRESS_NOT_FOUND");
+
+  const nearestStage = nearestConfiguredStage(stages.filter((stage) => stage.order > 0), location) ??
+    findNearestOffstageStage(stages, location);
+
+  // A timeout on the distance call must not cost the charter: the base fare
+  // still applies, with no mileage component, and the passenger is told.
+  let distanceMeters = 0;
+  let degraded = false;
+  try {
+    distanceMeters = await stageToDoorDistance(nearestStage, location, direction);
+  } catch (error) {
+    if (!(error instanceof OffstageQuoteError) || error.code !== "QUOTE_UNAVAILABLE") throw error;
+    degraded = true;
+  }
+
+  return {
+    nearestStage,
+    location,
+    distanceMeters,
+    degraded,
+    warnings: degraded ? [OFFSTAGE_FALLBACK_NOTE] : charterDistanceWarnings(distanceMeters),
+  };
+}
+
+/** Price a pinned charter destination after measuring the road distance. */
+export async function quoteCharterCoordinate(
+  routeId: string,
+  journeyStageId: string,
+  location: GeoLocation,
+  stages: OffstageStage[],
+  direction: "FROM_TERMINUS" | "TO_TERMINUS",
+): Promise<OffstageQuote> {
+  return {
+    ...(await evaluateCharterLocation(routeId, journeyStageId, location, stages, direction)),
+    resolvedAddress: null,
+    suggestions: [],
+  };
+}
+
+/** Geocode a typed charter destination and price it. */
+export async function quoteCharterAddress(
+  routeId: string,
+  address: string,
+  journeyStageId: string,
+  stages: OffstageStage[],
+  direction: "FROM_TERMINUS" | "TO_TERMINUS",
+): Promise<OffstageQuote> {
+  await requireJourneyStage(routeId, journeyStageId, stages);
+  const query = address.trim();
+  if (query.length < 5 || query.length > 200) throw new OffstageQuoteError("ADDRESS_NOT_FOUND");
+
+  const candidates = await geocodeCandidates(query, stages);
+  if (candidates.length === 0) throw new OffstageQuoteError("ADDRESS_NOT_FOUND");
+
+  const [match, ...alternatives] = candidates;
+  const quote = await evaluateCharterLocation(routeId, journeyStageId, match.location, stages, direction);
+  return {
+    ...quote,
+    resolvedAddress: match.label,
+    suggestions: alternatives.slice(0, 3).map((candidate) => ({
+      label: candidate.label,
+      latitude: candidate.location.latitude,
+      longitude: candidate.location.longitude,
+    })),
+  };
 }
 
 export { OFFSTAGE_LONG_DETOUR_METERS, OFFSTAGE_MAX_ROAD_DISTANCE_METERS, OFFSTAGE_ROUTE_CORRIDOR_METERS };

@@ -31,6 +31,8 @@ const mocks = vi.hoisted(() => ({
   isOffstageQuoteRouteEnabled: vi.fn(),
   quoteOffstageAddress: vi.fn(),
   quoteOffstageCoordinate: vi.fn(),
+  quoteCharterAddress: vi.fn(),
+  quoteCharterCoordinate: vi.fn(),
   checkOffstageQuoteRateLimit: vi.fn(),
   getApprovedStageFare: vi.fn(),
   assertPassengerPiiEncryptionReady: vi.fn(),
@@ -89,6 +91,8 @@ vi.mock("@/lib/offstage-quote", () => {
     isOffstageQuoteRouteEnabled: mocks.isOffstageQuoteRouteEnabled,
     quoteOffstageAddress: mocks.quoteOffstageAddress,
     quoteOffstageCoordinate: mocks.quoteOffstageCoordinate,
+    quoteCharterAddress: mocks.quoteCharterAddress,
+    quoteCharterCoordinate: mocks.quoteCharterCoordinate,
     describeOffstageQuoteError: (error: { code: string }) => ({
       message: error.code,
       canPinOnRoute: false,

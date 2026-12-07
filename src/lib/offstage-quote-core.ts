@@ -183,6 +183,15 @@ export function offstageDistanceWarnings(distanceMeters: number): string[] {
   return [];
 }
 
+/**
+ * Charter detours have no shared-hail cap or route corridor: the passenger has
+ * bought the whole vehicle. Only the timetable warning still applies.
+ */
+export function charterDistanceWarnings(distanceMeters: number): string[] {
+  if (!Number.isSafeInteger(distanceMeters) || distanceMeters <= OFFSTAGE_LONG_DETOUR_METERS) return [];
+  return [`Long detour: ${distanceKm(distanceMeters)} km from the nearest SGR stage. The driver still has to reach the train, so expect a short wait or a call before pickup.`];
+}
+
 /** Shortest distance from a coastal point to a route line, in meters. */
 export function distanceToRouteMeters(
   location: GeoLocation,

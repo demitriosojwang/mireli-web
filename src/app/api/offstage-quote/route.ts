@@ -4,14 +4,17 @@ import { getPassengerSession } from "@/lib/session";
 import { audit } from "@/lib/audit";
 import { getConfig } from "@/lib/money";
 import { calculateSharedOffstageFare } from "@/lib/pricing";
+import { calculateCharterAtLocationFare } from "@/lib/charter-pricing";
 import { getApprovedStageFare } from "@/lib/fare-catalogue";
-import { bookingFeePerUnit, getStageFareForVehicle, isPerRideVehicle } from "@/lib/vehicle-fares";
+import { bookingFeePerUnit, getPassengerStageFarePerSeat, getStageFareForVehicle, isPerRideVehicle } from "@/lib/vehicle-fares";
 import { vehicleCategoryFromCabType } from "@/lib/vehicle-types";
 import { isMombasaCoastLocation, isValidGeoLocation } from "@/lib/offstage-quote-core";
 import {
   describeOffstageQuoteError,
   isOffstageQuoteRouteEnabled,
   OffstageQuoteError,
+  quoteCharterAddress,
+  quoteCharterCoordinate,
   quoteOffstageAddress,
   quoteOffstageCoordinate,
 } from "@/lib/offstage-quote";
@@ -32,7 +35,8 @@ function fail(message: string, status: number, code: string, canPinOnRoute = fal
 }
 
 /**
- * Price a shared hail before checkout. The passenger types or pinpoints a
+ * Price a desired-location hail before checkout — a shared seat or a whole-vehicle
+ * charter. The passenger types or pinpoints a
  * place; this route resolves it, enforces the route corridor and distance
  * limit, and returns both the exact amount and a short-lived token that
  * checkout can redeem without repeating the paid Location calls.
@@ -44,12 +48,15 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
   const { routeId, tripId, direction, stageId, address, location } = body;
   const seats = body.seats === undefined ? 1 : body.seats;
+  // A private charter reserves the whole vehicle: seat count and hail caps do
+  // not apply, but the destination still needs a measured road distance.
+  const charter = body.charter === true;
 
   if (typeof routeId !== "string" || typeof tripId !== "string" || typeof stageId !== "string" ||
       (direction !== "FROM_TERMINUS" && direction !== "TO_TERMINUS")) {
     return fail("Choose a trip and stop before quoting an address.", 400, "INVALID_REQUEST");
   }
-  if (!Number.isSafeInteger(seats) || seats < 1 || seats > 6) {
+  if (!charter && (!Number.isSafeInteger(seats) || seats < 1 || seats > 6)) {
     return fail("Choose between 1 and 6 seats.", 400, "INVALID_SEATS");
   }
   const hasAddress = typeof address === "string" && address.trim().length >= 5 && address.trim().length <= 200;
@@ -93,14 +100,17 @@ export async function POST(req: NextRequest) {
   }
   const vehicleCategory = vehicleCategoryFromCabType(trip.driver?.cabType);
   const perRide = isPerRideVehicle(vehicleCategory);
-  const pricedSeats = perRide ? 1 : seats;
-  if (perRide && seats !== 1) {
+  if (charter && perRide) {
+    return fail("Motorbikes and tuk-tuks are not available for a private charter.", 400, "INVALID_SEATS");
+  }
+  const pricedSeats = charter ? trip.capacity : perRide ? 1 : seats;
+  if (!charter && perRide && seats !== 1) {
     return fail("This motorbike or tuk-tuk booking covers one passenger ride.", 400, "INVALID_SEATS");
   }
 
   // One cab run takes a bounded number of address hails; checking before the
   // paid lookups stops a third passenger buying a detour the cab cannot serve.
-  const hailsUsed = await db.booking.count({
+  const hailsUsed = charter ? 0 : await db.booking.count({
     where: {
       OR: [{ tripId: trip.id }, { reservationTripId: trip.id }],
       homePickup: true,
@@ -108,7 +118,7 @@ export async function POST(req: NextRequest) {
       status: { in: ["awaiting_payment", "confirmed", "boarded"] },
     },
   });
-  if (hailsUsed >= OFFSTAGE_MAX_HAILS_PER_TRIP) {
+  if (!charter && hailsUsed >= OFFSTAGE_MAX_HAILS_PER_TRIP) {
     return fail(
       `This cab already has ${hailsUsed} address ${hailsUsed === 1 ? "hail" : "hails"} on this run, the most one cab takes so it still makes the train. Choose the SGR stage or another cab.`,
       409,
@@ -117,7 +127,7 @@ export async function POST(req: NextRequest) {
   }
 
   const cacheKey = [
-    route.id, stage.id, trip.id, direction, pricedSeats, trip.driver?.cabType ?? "", hailsUsed,
+    route.id, stage.id, trip.id, direction, charter ? "charter" : "shared", pricedSeats, trip.driver?.cabType ?? "", hailsUsed,
     // Group pins about 11 m apart so a small drag reuses one paid quote.
     hasPin
       ? `${(pin!.lat as number).toFixed(4)},${(pin!.lng as number).toFixed(4)}`
@@ -134,9 +144,13 @@ export async function POST(req: NextRequest) {
 
   let quote;
   try {
-    quote = hasPin
-      ? await quoteOffstageCoordinate(route.id, stage.id, { latitude: pin!.lat as number, longitude: pin!.lng as number }, route.stages, direction)
-      : await quoteOffstageAddress(route.id, String(address).trim(), stage.id, route.stages, direction);
+    quote = charter
+      ? hasPin
+        ? await quoteCharterCoordinate(route.id, stage.id, { latitude: pin!.lat as number, longitude: pin!.lng as number }, route.stages, direction)
+        : await quoteCharterAddress(route.id, String(address).trim(), stage.id, route.stages, direction)
+      : hasPin
+        ? await quoteOffstageCoordinate(route.id, stage.id, { latitude: pin!.lat as number, longitude: pin!.lng as number }, route.stages, direction)
+        : await quoteOffstageAddress(route.id, String(address).trim(), stage.id, route.stages, direction);
   } catch (error) {
     if (error instanceof OffstageQuoteError) {
       const described = describeOffstageQuoteError(error);
@@ -161,7 +175,7 @@ export async function POST(req: NextRequest) {
     return fail("We couldn't calculate the distance quote just now. Try again, or pin on the route.", 503, "QUOTE_UNAVAILABLE", true);
   }
 
-  if (!isMombasaCoastLocation(quote.location)) {
+  if (!charter && !isMombasaCoastLocation(quote.location)) {
     return fail("Choose a location in the Mombasa service area.", 400, "ADDRESS_NOT_FOUND", true);
   }
 
@@ -186,14 +200,55 @@ export async function POST(req: NextRequest) {
     return fail("The nearest SGR stage does not have an approved fare yet.", 503, "FARE_UNAVAILABLE");
   }
 
-  let fare;
+  let totalAmount: number;
+  let stageFarePerSeat: number;
+  let surchargePerSeat: number;
+  let totalSurcharge: number;
+  let platformFeeAmount: number;
+  let baseFareAmount = 0;
+  let vatMinor = 0;
   try {
-    fare = calculateSharedOffstageFare(
-      nearestStageFare,
-      quote.distanceMeters,
-      pricedSeats,
-      bookingFeePerUnit(vehicleCategory, cfg.bookingFeeAmount),
-    );
+    if (charter) {
+      // The sheet prices a charter per seat from the passenger-facing stage
+      // fare (KSh 480 for a 4-seater, KSh 430 for 6, 10 and 11-seaters, both
+      // including the KSh 50 seat fee), then adds KSh 100 and the per-seat road
+      // distance before the 7% access fee.
+      const perSeat = getPassengerStageFarePerSeat({
+        stageName: quote.nearestStage.name,
+        cabType: trip.driver?.cabType,
+        capacity: trip.capacity,
+        fallbackFare: getApprovedStageFare(quote.nearestStage.name) ?? quote.nearestStage.fare,
+        configuredPerSeatFee: cfg.bookingFeeAmount,
+      });
+      if (perSeat === null || !Number.isSafeInteger(perSeat) || perSeat <= 0) {
+        return fail("The nearest SGR stage does not have an approved fare yet.", 503, "FARE_UNAVAILABLE");
+      }
+      const charterFare = calculateCharterAtLocationFare({
+        capacity: trip.capacity,
+        stageFare: perSeat,
+        distanceMeters: quote.distanceMeters,
+      });
+      stageFarePerSeat = perSeat;
+      totalAmount = charterFare.totalAmount;
+      surchargePerSeat = charterFare.surchargePerSeat;
+      totalSurcharge = charterFare.surchargePerSeat * trip.capacity;
+      platformFeeAmount = charterFare.accessFeeAmount;
+      baseFareAmount = charterFare.baseFare;
+      vatMinor = charterFare.vatMinor;
+    } else {
+      const sharedFare = calculateSharedOffstageFare(
+        nearestStageFare,
+        quote.distanceMeters,
+        pricedSeats,
+        bookingFeePerUnit(vehicleCategory, cfg.bookingFeeAmount),
+      );
+      stageFarePerSeat = nearestStageFare;
+      totalAmount = sharedFare.totalAmount;
+      surchargePerSeat = sharedFare.surchargePerSeat;
+      totalSurcharge = sharedFare.totalSurcharge;
+      platformFeeAmount = sharedFare.platformFeeAmount;
+      vatMinor = sharedFare.vatMinor;
+    }
   } catch {
     return fail("We couldn't confirm the fare for this location. Try a different pin.", 503, "FARE_UNAVAILABLE");
   }
@@ -214,11 +269,14 @@ export async function POST(req: NextRequest) {
     expiresInSeconds: OFFSTAGE_QUOTE_TTL_SECONDS,
     tripId: trip.id,
     seats: pricedSeats,
-    totalAmount: fare.totalAmount,
-    stageFare: nearestStageFare,
-    surchargePerSeat: fare.surchargePerSeat,
-    totalSurcharge: fare.totalSurcharge,
-    platformFeeAmount: fare.platformFeeAmount,
+    charter,
+    totalAmount,
+    stageFare: stageFarePerSeat,
+    surchargePerSeat,
+    totalSurcharge,
+    platformFeeAmount,
+    baseFare: baseFareAmount,
+    vatMinor,
     distanceMeters: quote.distanceMeters,
     degraded: quote.degraded,
     latitude: quote.location.latitude,
@@ -249,7 +307,8 @@ export async function POST(req: NextRequest) {
       seats: pricedSeats,
       distanceMeters: quote.distanceMeters,
       degraded: quote.degraded,
-      totalAmount: fare.totalAmount,
+      totalAmount,
+      charter,
       warnings: quote.warnings.length,
       suggestions: quote.suggestions.length,
       mode: hasPin ? "pin" : "address",

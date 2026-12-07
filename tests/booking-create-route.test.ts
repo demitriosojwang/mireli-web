@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   isOffstageQuoteRouteEnabled: vi.fn(),
   quoteOffstageAddress: vi.fn(),
   quoteOffstageCoordinate: vi.fn(),
+  quoteCharterAddress: vi.fn(),
+  quoteCharterCoordinate: vi.fn(),
   driverRateLimitUpsert: vi.fn(),
   driverRateLimitDeleteMany: vi.fn(),
 }));
@@ -72,6 +74,8 @@ vi.mock("@/lib/offstage-quote", () => {
     isOffstageQuoteRouteEnabled: mocks.isOffstageQuoteRouteEnabled,
     quoteOffstageAddress: mocks.quoteOffstageAddress,
     quoteOffstageCoordinate: mocks.quoteOffstageCoordinate,
+    quoteCharterAddress: mocks.quoteCharterAddress,
+    quoteCharterCoordinate: mocks.quoteCharterCoordinate,
     OffstageQuoteError,
   };
 });
@@ -113,7 +117,7 @@ const validBookingBody = (overrides: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.getPassengerSession.mockResolvedValue({ id: "guest-1", name: "Amina Wanjiru" });
-  mocks.getConfig.mockResolvedValue({ bookingFeeAmount: 50, commissionRate: 0.1 });
+  mocks.getConfig.mockResolvedValue({ bookingFeeAmount: 50, commissionRate: 0.1, terminusArrivalBufferMinutes: 60 });
   mocks.expireUnpaidBookingReservations.mockResolvedValue({ expired: 0, restoredCredit: 0 });
   mocks.applyCredits.mockResolvedValue(0);
   mocks.releaseUnpaidBookingReservation.mockResolvedValue(true);
@@ -140,6 +144,16 @@ beforeEach(() => {
     distanceMeters: 6000,
   });
   mocks.quoteOffstageCoordinate.mockResolvedValue({
+    nearestStage: { id: "stage-nearest", name: "Nyali Centre", order: 1, fare: 400, homeSurcharge: 0, lat: -4.02, lng: 39.71 },
+    location: { latitude: -4.02, longitude: 39.71 },
+    distanceMeters: 6000,
+  });
+  mocks.quoteCharterAddress.mockResolvedValue({
+    nearestStage: { id: "stage-nearest", name: "Nyali Centre", order: 1, fare: 400, homeSurcharge: 0, lat: -4.02, lng: 39.71 },
+    location: { latitude: -4.02, longitude: 39.71 },
+    distanceMeters: 6000,
+  });
+  mocks.quoteCharterCoordinate.mockResolvedValue({
     nearestStage: { id: "stage-nearest", name: "Nyali Centre", order: 1, fare: 400, homeSurcharge: 0, lat: -4.02, lng: 39.71 },
     location: { latitude: -4.02, longitude: 39.71 },
     distanceMeters: 6000,
@@ -638,7 +652,7 @@ describe("booking creation with no driver supply", () => {
     expect(mocks.getPublicPayOptions).not.toHaveBeenCalled();
   });
 
-  it("prices a private charter address from its nearest configured stage without a distance surcharge", async () => {
+  it("prices a private charter address from its nearest stage plus the measured detour", async () => {
     mocks.passengerFindUnique.mockResolvedValue({ id: "passenger-1", phone: "+254712345678" });
     mocks.routeFindUnique.mockResolvedValue({
       id: "route-1",
@@ -664,9 +678,11 @@ describe("booking creation with no driver supply", () => {
         homeLat: -4.02,
         homeLng: 39.71,
         charterPricingMode: "address_premium",
-        fareAmount: 2459,
-        vatAmount: 339,
-        homeSurcharge: 0,
+        // (430 + 50 + 100) + 25 × 6 km = 730 per seat; 4 seats = 2,920 base,
+        // 7% access fee 204, total 3,124 with 16% VAT withheld.
+        fareAmount: 3124,
+        vatAmount: 500,
+        homeSurcharge: 600,
       }),
     }));
 
@@ -682,7 +698,7 @@ describe("booking creation with no driver supply", () => {
     })));
 
     expect(mocks.bookingCreate).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ stageId: "stage-nearest", stageName: "Home pickup · Nyali Centre area", charterPricingMode: "address_premium", homeSurcharge: 0 }),
+      data: expect.objectContaining({ stageId: "stage-nearest", stageName: "Home pickup · Nyali Centre area", charterPricingMode: "address_premium", homeSurcharge: 600 }),
     }));
   });
 

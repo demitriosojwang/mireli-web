@@ -111,9 +111,32 @@ export function getStageFareForVehicle(params: {
   // Uncategorized cab types (e.g. "Probox", free-text entries) price at the
   // approved stage fare like cars/vans so customers never hit a dead end.
   const approvedFare = getApprovedStageFare(params.stageName) ?? params.fallbackFare;
-  if (params.capacity === 10 || params.capacity === 11) return approvedFare > 50 ? approvedFare - 50 : null;
+  // Six, ten and eleven-seaters share the KSh 430 per-seat stage price: the
+  // sheet's figure already includes the KSh 50 seat fee the catalogue fare
+  // excludes, so it is stripped here and re-added when the fee is charged.
+  if (params.capacity === 6 || params.capacity === 10 || params.capacity === 11) return approvedFare > 50 ? approvedFare - 50 : null;
   if (params.capacity !== 4 && params.capacity !== 7) return null;
   return approvedFare;
+}
+
+/**
+ * The stage price a passenger sees per seat: the approved fare plus the seat
+ * fee. The owner's pricing sheet quotes from this figure (KSh 480 for a
+ * 4-seater, KSh 430 for 6, 10 and 11-seaters).
+ */
+export function getPassengerStageFarePerSeat(params: {
+  stageName: string;
+  cabType: string | null | undefined;
+  capacity: number;
+  fallbackFare: number;
+  configuredPerSeatFee: number;
+  airportShuttle?: boolean;
+}): number | null {
+  const fare = getStageFareForVehicle(params);
+  if (fare === null) return null;
+  if (isPerRideVehicle(vehicleCategoryFromCabType(params.cabType))) return fare;
+  const total = fare + params.configuredPerSeatFee;
+  return Number.isSafeInteger(total) ? total : null;
 }
 
 export function bookingFeePerUnit(category: VehicleCategory, configuredPerSeatFee: number): number {

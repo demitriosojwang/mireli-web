@@ -8,15 +8,15 @@ import { generateBookingCode, getPublicPayOptions, toMpesaMsISDN } from "@/lib/d
 import { nairobiDate, nairobiDayRange } from "@/lib/nairobi-time";
 import { isBookingReadyForPayment } from "@/lib/booking-payment-eligibility";
 import { attemptBookingTicketEmail } from "@/lib/booking-ticket-email";
-import { calculateCharterFare, calculateCharterPlatformShare, calculateStageCharterDriverFare } from "@/lib/charter-pricing";
+import { calculateCharterAtLocationFare, calculateCharterFare, calculateCharterPlatformShare, calculateStageCharterDriverFare, type CharterAtLocationQuote } from "@/lib/charter-pricing";
 import { calculateCharterVat } from "@/lib/charter-vat";
 import { calculateBookingFeeAmount, calculateSharedFare, calculateSharedOffstageFare } from "@/lib/pricing";
-import { isOffstageQuoteRouteEnabled, OffstageQuoteError, quoteOffstageAddress, quoteOffstageCoordinate } from "@/lib/offstage-quote";
+import { isOffstageQuoteRouteEnabled, OffstageQuoteError, quoteCharterAddress, quoteCharterCoordinate, quoteOffstageAddress, quoteOffstageCoordinate } from "@/lib/offstage-quote";
 import { checkOffstageQuoteRateLimit } from "@/lib/offstage-quote-rate-limit";
 import { verifyOffstageQuote } from "@/lib/offstage-quote-token";
 import { assessTrainFeasibility, OFFSTAGE_MAX_HAILS_PER_TRIP } from "@/lib/offstage-schedule";
 import { getApprovedStageFare } from "@/lib/fare-catalogue";
-import { bookingFeePerUnit, bookingFeeUnits, getStageFareForVehicle, isPerRideVehicle } from "@/lib/vehicle-fares";
+import { bookingFeePerUnit, bookingFeeUnits, getPassengerStageFarePerSeat, getStageFareForVehicle, isPerRideVehicle } from "@/lib/vehicle-fares";
 import { vehicleCategoryFromCabType } from "@/lib/vehicle-types";
 import { isMombasaCoastLocation, isValidGeoLocation, nearestConfiguredStage, OFFSTAGE_FALLBACK_NOTE, OFFSTAGE_MAX_ROAD_DISTANCE_METERS, OFFSTAGE_ROUTE_CORRIDOR_METERS } from "@/lib/offstage-quote-core";
 import { expireUnpaidBookingReservations } from "@/lib/unpaid-booking-expiry";
@@ -332,7 +332,7 @@ export async function POST(req: NextRequest) {
 
   // One cab run takes a bounded number of address hails; check before any paid
   // lookups so a refused booking costs nothing.
-  if (homePickup && !isCharter) {
+  if (homePickup) {
     const hailsUsed = await db.booking.count({
       where: {
         OR: [{ tripId }, { reservationTripId: tripId }],
@@ -341,7 +341,7 @@ export async function POST(req: NextRequest) {
         status: { in: ["awaiting_payment", "confirmed", "boarded"] },
       },
     });
-    if (hailsUsed >= OFFSTAGE_MAX_HAILS_PER_TRIP) {
+    if (!isCharter && hailsUsed >= OFFSTAGE_MAX_HAILS_PER_TRIP) {
       return NextResponse.json({
         error: `This cab already has ${hailsUsed} address ${hailsUsed === 1 ? "hail" : "hails"} on this run, the most one cab takes so it still makes the train. Choose the SGR stage or another cab.`,
         code: "TRIP_HAIL_LIMIT",
@@ -353,7 +353,7 @@ export async function POST(req: NextRequest) {
   // Fail before rate-limit writes or paid Location lookups when real M-Pesa is
   // unavailable; otherwise the passenger gets no quote and Mireli still pays
   // for geocoding and routing.
-  if (homePickup && !isCharter && !applyCredit && !(await hasStkPaymentMethod())) {
+  if (homePickup && !applyCredit && !(await hasStkPaymentMethod())) {
     return NextResponse.json(
       { error: PAYMENT_UNAVAILABLE_ERROR, code: "PAYMENT_OPTIONS_UNAVAILABLE" },
       { status: 503 },
@@ -365,12 +365,13 @@ export async function POST(req: NextRequest) {
   let platformFeeAmount = 0;
   let homeSurcharge = 0;
   let offstageQuote: { distanceMeters: number; surchargePerSeat: number; vatMinor: number } | null = null;
+  let charterAtLocationQuote: CharterAtLocationQuote | null = null;
   // A token locks the amount the passenger already reviewed. It only carries
   // the trusted stage position and road distance; the fare is recomputed here
   // from the current approved stage fare, so it cannot set a price.
   let offstageQuoteLocked = false;
   let offstageDegraded = false;
-  if (homePickup && !isCharter) {
+  if (homePickup) {
     const verified = typeof offstageQuoteToken === "string" ? verifyOffstageQuote(offstageQuoteToken) : null;
     const lockedDistance = verified && verified.routeId === route.id && verified.tripId === tripId &&
       verified.journeyStageId === stage.id && verified.direction === direction &&
@@ -395,7 +396,11 @@ export async function POST(req: NextRequest) {
       } else {
         let quote: Awaited<ReturnType<typeof quoteOffstageCoordinate>>;
         try {
-          quote = offstageDestination
+          quote = isCharter
+            ? (offstageDestination
+              ? await quoteCharterCoordinate(route.id, stage.id, offstageDestination, route.stages, direction)
+              : await quoteCharterAddress(route.id, String(homeAddress).trim(), stage.id, route.stages, direction))
+            : offstageDestination
             ? await quoteOffstageCoordinate(route.id, stage.id, offstageDestination, route.stages, direction)
             : await quoteOffstageAddress(route.id, String(homeAddress).trim(), stage.id, route.stages, direction);
         } catch (error) {
@@ -436,6 +441,33 @@ export async function POST(req: NextRequest) {
       if (feasibility.blocksBooking) {
         return NextResponse.json({ error: feasibility.message, code: "OFFSTAGE_TRAIN_AT_RISK" }, { status: 422 });
       }
+      if (isCharter) {
+        // Private charter at a desired location: per-seat stage price + KSh 100
+        // + KSh 25/km, then Mireli's 7% access fee. VAT sits inside the total.
+        const perSeat = getPassengerStageFarePerSeat({
+          stageName: stage.name,
+          cabType: selectedTrip.driver?.cabType,
+          capacity: selectedTrip.capacity,
+          fallbackFare: getApprovedStageFare(stage.name) ?? stage.fare,
+          configuredPerSeatFee: feePerUnit,
+        });
+        if (perSeat === null || !Number.isSafeInteger(perSeat) || perSeat <= 0) {
+          return NextResponse.json({ error: "The nearest SGR stage does not have an approved fare yet." }, { status: 503 });
+        }
+        charterAtLocationQuote = calculateCharterAtLocationFare({
+          capacity: selectedTrip.capacity,
+          stageFare: perSeat,
+          distanceMeters: quotedDistance,
+        });
+        fare = charterAtLocationQuote.baseFare;
+        platformFeeAmount = charterAtLocationQuote.accessFeeAmount;
+        homeSurcharge = charterAtLocationQuote.surchargePerSeat * selectedTrip.capacity;
+        offstageQuote = {
+          distanceMeters: quotedDistance,
+          surchargePerSeat: charterAtLocationQuote.surchargePerSeat,
+          vatMinor: charterAtLocationQuote.vatMinor,
+        };
+      } else {
       const quoteFare = calculateSharedOffstageFare(
         nearestStageFare,
         quotedDistance,
@@ -446,6 +478,7 @@ export async function POST(req: NextRequest) {
       platformFeeAmount = quoteFare.platformFeeAmount;
       homeSurcharge = quoteFare.totalSurcharge;
       offstageQuote = { distanceMeters: quotedDistance, surchargePerSeat: quoteFare.surchargePerSeat, vatMinor: quoteFare.vatMinor };
+      }
     } catch (error) {
       if (error instanceof OffstageQuoteError) {
         const response = error.code === "OFFSTAGE_NOT_ENABLED"
@@ -493,24 +526,27 @@ export async function POST(req: NextRequest) {
       { status: 503 },
     );
   }
-  // Private charters may use the passenger's desired address without an extra
-  // mileage charge. Shared off-stage bookings use a server-only route quote;
-  // ignore the legacy per-stage fixed surcharge because it is not distance-based.
+  // Desired-location charters and shared off-stage bookings are priced from a
+  // server-only road-distance quote; the legacy per-stage fixed surcharge is
+  // ignored because it is not distance-based.
   const approvedStageCharter = isCharter && !homePickup;
-  let total = fare + homeSurcharge + (isCharter && homePickup ? 0 : platformFeeAmount);
+  let total = charterAtLocationQuote
+    ? charterAtLocationQuote.totalAmount
+    : fare + homeSurcharge + (isCharter && homePickup ? 0 : platformFeeAmount);
 
   // Charter VAT: the client incurs the 16% VAT on top of the charter fare.
   // It is recorded separately and never enters the driver's settlement base.
   let vatAmount = 0;
   let vatMinor = 0;
-  const vatInclusive = (usesPerRideSchedule && !isCharter) || approvedStageCharter || (!!offstageQuote && !isCharter);
+  const vatInclusive = (usesPerRideSchedule && !isCharter) || approvedStageCharter ||
+    (!!offstageQuote && !isCharter) || !!charterAtLocationQuote;
   if (vatInclusive) {
     // Schedule fares already include VAT. Store the exact 16% withheld from
     // the full passenger total in minor units for accurate driver settlement.
     vatMinor = offstageQuote?.vatMinor ?? total * 16;
     vatAmount = Math.round(vatMinor / 100);
   }
-  if (isCharter) {
+  if (isCharter && !charterAtLocationQuote) {
     if (!approvedStageCharter) {
       if (calculateCharterPlatformShare(fare, Math.round(cfg.commissionRate * 10000)) < platformFeeAmount) {
         return NextResponse.json(

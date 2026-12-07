@@ -31,10 +31,10 @@ import { getApprovedCabReadinessLabel, getBookingCatalogueView, hasPublishedCust
 import { fmtTime, ksh } from "@/lib/format";
 import { calculateSharedFare, DEFAULT_BOOKING_FEE_AMOUNT } from "@/lib/pricing";
 import { addNairobiDays, nairobiNowMinutes, nairobiWeekday } from "@/lib/nairobi-time";
-import { calculateCharterFare, calculateStageCharterDriverFare } from "@/lib/charter-pricing";
+import { calculateCharterAtLocationFare, calculateCharterFare, calculateStageCharterDriverFare } from "@/lib/charter-pricing";
 import { calculateCharterVat } from "@/lib/charter-vat";
 import { VEHICLE_CATEGORIES, VEHICLE_CATEGORY_LABELS, vehicleCategoryFromCabType, type VehicleCategory } from "@/lib/vehicle-types";
-import { calculateVehicleBookingFee, getStageFareForVehicle, isPerRideVehicle } from "@/lib/vehicle-fares";
+import { calculateVehicleBookingFee, getPassengerStageFarePerSeat, getStageFareForVehicle, isPerRideVehicle } from "@/lib/vehicle-fares";
 import { getBookingPaymentPreflight } from "@/lib/booking-payment-preflight";
 import { MAX_STAGE_SEARCH_LENGTH, MIN_STAGE_SEARCH_LENGTH, isStageSearchReady } from "@/lib/stage-search";
 import { PassengerPlaceLookup, type PassengerPlace } from "@/components/passenger/PassengerPlaceLookup";
@@ -158,6 +158,9 @@ type OffstageQuoteResponse = {
   tripId: string;
   seats: number;
   totalAmount: number;
+  charter?: boolean;
+  stageFare: number;
+  baseFare?: number;
   surchargePerSeat: number;
   distanceMeters: number;
   nearestStageName: string;
@@ -524,7 +527,7 @@ export default function Home() {
       setBookingStartError("Type your location and confirm it, or pin it on the route, before continuing.");
       return;
     }
-    if (homePickup && !charter && !quoteApplies) {
+    if (homePickup && !quoteApplies) {
       setBookingStartError(offstageQuoteError?.message ?? "Check the amount for this location first — shared hail is priced from the nearest SGR stage on your route.");
       return;
     }
@@ -532,7 +535,7 @@ export default function Home() {
       setBookingStartError("The destination could not be matched to a configured SGR fare. Choose a different pin or approved stage.");
       return;
     }
-    const farePoint = homePickup && charter ? charterDestinationStage : selectedPoint.point;
+    const farePoint = selectedPoint.point;
     if (!farePoint) return;
     const quote = getTripFare(trip, seats, charter);
     if (!quote) {
@@ -578,12 +581,13 @@ export default function Home() {
         homePickup,
         homeAddress: homePickup ? sgrAddress?.address ?? "" : "",
         homeLocation: homePickup ? sgrAddress : null,
-        offstageQuote: homePickup && !charter && quoteApplies && offstageQuote ? {
+        offstageQuote: homePickup && quoteApplies && offstageQuote ? {
           token: offstageQuote.quoteToken,
           totalAmount: offstageQuote.totalAmount,
           nearestStageName: offstageQuote.nearestStageName,
           distanceMeters: offstageQuote.distanceMeters,
           warnings: offstageQuote.warnings,
+          charter: offstageQuote.charter === true,
         } : null,
         useCredit: preflight.useCredit,
       });
@@ -662,6 +666,33 @@ export default function Home() {
     });
     if (stageFare === null) return null;
     const configuredFee = trip.platformFeeAmount ?? bookingFeeAmount;
+    if (wholeVehicle && homePickup) {
+      // A desired-location charter is priced from the measured detour, exactly
+      // as the owner's sheet writes it. Until the destination is quoted the
+      // base fare is shown so the vehicle list still works.
+      const perSeat = offstageQuote?.charter && offstageQuote.stageFare
+        ? offstageQuote.stageFare
+        : getPassengerStageFarePerSeat({
+          stageName: stage.name,
+          cabType: trip.vehicle?.cabType,
+          capacity: trip.capacity,
+          fallbackFare: stage.fare,
+          configuredPerSeatFee: configuredFee,
+        });
+      if (!perSeat) return null;
+      const charterQuote = calculateCharterAtLocationFare({
+        capacity: trip.capacity,
+        stageFare: perSeat,
+        distanceMeters: offstageQuote?.charter ? offstageQuote.distanceMeters : 0,
+      });
+      return {
+        stageFare: perSeat,
+        baseFare: charterQuote.baseFare,
+        platformFee: charterQuote.accessFeeAmount,
+        vat: charterQuote.vatMinor / 100,
+        total: charterQuote.totalAmount,
+      };
+    }
     const platformFee = wholeVehicle && !homePickup
       ? configuredFee * trip.capacity
       : calculateVehicleBookingFee({
@@ -758,7 +789,9 @@ export default function Home() {
   // A quote is only usable for the exact place and seat count it was priced
   // for; anything else asks the server again before the passenger continues.
   const quoteApplies = !!offstageQuote && !!sgrAddress && !!selectedTrip &&
-    offstageQuote.tripId === selectedTrip.id && offstageQuote.seats === seats &&
+    offstageQuote.tripId === selectedTrip.id &&
+    (offstageQuote.charter === true) === charter &&
+    (charter || offstageQuote.seats === seats) &&
     Math.abs(offstageQuote.latitude - sgrAddress.lat) < 1e-6 &&
     Math.abs(offstageQuote.longitude - sgrAddress.lng) < 1e-6;
 
@@ -778,6 +811,7 @@ export default function Home() {
     const quoteKey = [
       selectedPoint.point.id,
       selectedTrip.id,
+      charter ? "charter" : "shared",
       seats,
       input.place
         ? `${input.place.lat.toFixed(4)},${input.place.lng.toFixed(4)}`
@@ -802,6 +836,7 @@ export default function Home() {
           direction,
           stageId: selectedPoint.point.id,
           seats,
+          charter,
           ...(input.place
             ? { location: { lat: input.place.lat, lng: input.place.lng } }
             : { address: (input.text ?? "").trim() }),
@@ -873,7 +908,7 @@ export default function Home() {
   const showBookingAction = destinationType === "sgr" && bookingCatalogueView === "booking" &&
     journeyStepDone && Boolean(trainKey);
   const canContinue = Boolean(selectedTrip && tripsStatus === "ready" && !loading &&
-    (!homePickup || (sgrAddress && (!charter || charterDestinationStage) && (charter || quoteApplies))));
+    (!homePickup || (sgrAddress && quoteApplies)));
 
   // A changed departure, quantity or address invalidates an in-flight review.
   useLayoutEffect(() => () => paymentCheckInFlight.current?.abort(), [
@@ -931,6 +966,12 @@ export default function Home() {
   function selectSgrAddress(place: PassengerPlace) {
     setSgrAddress(place);
     setSgrAddressText(place.address);
+    setOffstageQuote(null);
+    setOffstageQuoteError(null);
+    setOffstageQuoteStatus("idle");
+    // A desired-location charter is priced from its measured detour, so the
+    // price is fetched as soon as the destination is chosen.
+    if (homePickup && charter) queueOffstageQuote(place);
     setSgrPinPicking(false);
     setBookingStartError(null);
   }
@@ -1654,7 +1695,9 @@ export default function Home() {
                       {sgrPinPicking
                         ? "Tap the map to set the exact destination."
                         : sgrAddress
-                          ? `Destination selected: ${sgrAddress.address}. The premium price uses the nearest configured SGR stage; no distance surcharge is added.`
+                          ? `${sgrAddress.address}. ${quoteApplies && offstageQuote?.charter
+                            ? `${ksh(offstageQuote.totalAmount)} for the whole vehicle · ${distanceKm(offstageQuote.distanceMeters)} km detour at KSh ${offstageQuote.surchargePerSeat} per seat.`
+                            : offstageQuoteStatus === "loading" ? "Measuring the detour and pricing your destination…" : "Pricing that destination…"}`
                           : "Search for a place or pin your destination anywhere on the map."}
                     </p>
                   </div>

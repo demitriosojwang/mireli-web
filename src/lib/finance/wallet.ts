@@ -189,9 +189,10 @@ export async function pendingEarnings(driverId: string): Promise<PendingEstimate
         surchargeMinor: kesToMinor(entry.homeSurchargeAmount),
         platformFeeMinor: kesToMinor(entry.platformFeeAmount),
         vatMinor: entry.vatMinor || entry.vatAmount * 100,
-        commissionExempt: (entry.booking.isCharter && entry.booking.charterPricingMode === "stage") ||
-          (!entry.booking.isCharter && entry.homeSurchargeAmount > 0),
-        isCharter: entry.booking.isCharter && entry.booking.charterPricingMode !== "stage",
+        // Charters keep an explicit fee line (50/seat at a stage, 7% of the
+        // base at a desired location); no commission sits on top of it.
+        commissionExempt: entry.booking.isCharter || entry.homeSurchargeAmount > 0,
+        isCharter: false,
         policy,
       }).netMinor;
     } catch {

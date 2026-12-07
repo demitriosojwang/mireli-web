@@ -474,7 +474,7 @@ export async function executeCancellation(params: {
         entry.homeSurchargeAmount,
         entry.platformFeeAmount,
         Math.round(cfgC.commissionRate * 10000),
-        booking.isCharter && booking.charterPricingMode !== "stage",
+        false,
         entry.vatAmount,
       );
       const platformRetained = split.commission + split.platformFee;
@@ -620,16 +620,17 @@ export async function settleCompletedTrip(tx:Prisma.TransactionClient,tripId:str
     if(booking.status!=="boarded" || !entry || entry.status!=="held")continue;
     const policy=await resolveCommissionPolicy(tx,{driverId:trip.driverId,category:booking.isCharter?"charter":"shared",at:now});
     const vatMinor=entry.vatMinor || entry.vatAmount * 100;
-    const commissionExempt=(booking.isCharter && booking.charterPricingMode === "stage") ||
-      (!booking.isCharter && entry.homeSurchargeAmount > 0);
-    const commissionEligible=booking.isCharter && booking.charterPricingMode !== "stage";
+    // Every charter carries an explicit Mireli fee line — KSh 50 per seat at a
+    // stage, 7% of the base at a desired location — so no commission is layered
+    // on top. Shared hails with a road-distance surcharge stay fee-only too.
+    const commissionExempt=booking.isCharter || entry.homeSurchargeAmount > 0;
     const allocation=computeAllocation({
       fareMinor:kesToMinor(entry.totalAmount),
       surchargeMinor:kesToMinor(entry.homeSurchargeAmount),
       platformFeeMinor:kesToMinor(entry.platformFeeAmount),
       vatMinor,
       commissionExempt,
-      isCharter:commissionEligible,
+      isCharter:false,
       policy,
     });
     // A partially boarded party needs an explicit operations decision about its

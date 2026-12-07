@@ -31,8 +31,8 @@ import { MIRELI_SUPPORT_PHONE_LOCAL, MIRELI_SUPPORT_WHATSAPP_NUMBER } from "@/li
 import { DEFAULT_FULL_REFUND_CUTOFF_MINUTES, describeCancellationCutoff } from "@/lib/cancellation-policy";
 import { NATIONALITIES, DEFAULT_NATIONALITY } from "@/lib/nationalities";
 import { calculateSharedFare, DEFAULT_BOOKING_FEE_AMOUNT } from "@/lib/pricing";
-import { calculateCharterFare, calculateStageCharterDriverFare } from "@/lib/charter-pricing";
-import { calculateCharterVat } from "@/lib/charter-vat";
+import { calculateCharterAccessFee, calculateCharterFare, calculateStageCharterDriverFare } from "@/lib/charter-pricing";
+
 import { calculateVehicleBookingFee, isPerRideVehicle } from "@/lib/vehicle-fares";
 import type { VehicleCategory } from "@/lib/vehicle-types";
 import { Crown, Home, Loader2, MapPin, Ticket as TicketIcon, TrainFront, Plane, UserRound, AlarmClock, LogIn } from "lucide-react";
@@ -100,6 +100,7 @@ export interface BookingDraft {
     nearestStageName: string;
     distanceMeters: number;
     warnings: string[];
+    charter?: boolean;
   } | null;
   useCredit: boolean;
 }
@@ -246,19 +247,23 @@ function BookingSheetContent({
   const fare = trip && stage
     ? (draft?.charter
       ? draft.homePickup
-        ? calculateCharterFare(trip.capacity, stage.fare)
+        ? calculateCharterFare(trip.capacity, stage.fare, lockedQuote?.distanceMeters ?? 0)
         : calculateStageCharterDriverFare(trip.capacity, stage.fare)
       : calculateSharedFare(stage.fare, trip.capacity, draft?.seats || 1))
     : 0;
   const stageCharter = !!draft?.charter && !draft.homePickup;
-  const vatAmount = draft?.charter && draft.homePickup ? calculateCharterVat(fare) : 0;
+  const quotedTotal = lockedQuote?.totalAmount ?? null;
   const bookingFeePerSeat = trip?.platformFeeAmount ?? DEFAULT_BOOKING_FEE_AMOUNT;
   const platformFeeAmount = trip
-    ? stageCharter
+    ? draft?.charter && draft.homePickup
+      ? calculateCharterAccessFee(fare)
+      : stageCharter
       ? bookingFeePerSeat * trip.capacity
       : calculateVehicleBookingFee({ cabType: trip.vehicle?.cabType, configuredPerSeatFee: bookingFeePerSeat, seats: draft?.seats || 1, charter: !!draft?.charter })
     : 0;
-  const total = fare + (draft?.charter ? draft.homePickup ? vatAmount : platformFeeAmount : platformFeeAmount);
+  // A quoted destination is the exact amount the server will charge: the whole
+  // price, not just the fare, so credit and cash due match it.
+  const total = quotedTotal ?? fare + platformFeeAmount;
   const creditApplied = useCredit ? Math.min(creditBalance, total) : 0;
   const cashDue = total - creditApplied;
   const detailsOk = detailsComplete(details);
@@ -287,7 +292,7 @@ function BookingSheetContent({
             ? { lat: addressPlace.lat, lng: addressPlace.lng }
             : undefined,
           locationQuoteConsent: offstageShared && (locationQuoteConsent || !!lockedQuote),
-          offstageQuoteToken: offstageShared && lockedQuote ? lockedQuote.token : undefined,
+          offstageQuoteToken: lockedQuote ? lockedQuote.token : undefined,
           seats: draft.charter ? 1 : draft.seats,
           isCharter: draft.charter,
           applyCredit: useCredit && creditBalance > 0,
