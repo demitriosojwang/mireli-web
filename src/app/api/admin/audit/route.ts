@@ -10,7 +10,10 @@ export async function GET(req: NextRequest) {
   const role = searchParams.get("role");
 
   const logs = await db.auditLog.findMany({
-    where: role ? { actorRole: role } : undefined,
+    where: {
+      action: { notIn: ["auth.guest_start", "offstage.quote_ok", "offstage.quote_failed"] },
+      ...(role ? { actorRole: role } : {}),
+    },
     orderBy: { createdAt: "desc" },
     take: 200,
   });

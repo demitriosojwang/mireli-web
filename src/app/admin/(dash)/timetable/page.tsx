@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/client";
 import { CalendarClock, Pause, Play, Plus, Train as TrainIcon } from "lucide-react";
+import { RouteTimetableNav } from "@/components/admin/route-timetable-nav";
 
 type TrainRow = {
   id: string;
@@ -84,6 +85,7 @@ export default function AdminTimetable() {
 
   return (
     <div className="space-y-5">
+      <RouteTimetableNav />
       <div>
         <h1 className="text-lg font-semibold tracking-tight">SGR timetable</h1>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">

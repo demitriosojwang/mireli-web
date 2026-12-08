@@ -8,7 +8,6 @@ import {
   passengerCookieOptions,
   type Session,
 } from "@/lib/session";
-import { audit } from "@/lib/audit";
 import { decryptPassengerIdNumber } from "@/lib/passenger-pii";
 
 /**
@@ -42,16 +41,6 @@ export async function GET() {
   // incognito window = another free ride), a direct revenue leak. Credit now
   // only ever enters an account as a refund or ops-issued compensation.
   const passenger = await createGuestPassenger();
-
-  await audit({
-    actorId: passenger.id,
-    actorName: "Guest",
-    actorRole: "passenger",
-    action: "auth.guest_start",
-    entity: "passenger",
-    entityId: passenger.id,
-    metadata: { welcomeCredit: 0 },
-  });
 
   const session = {
     role: "passenger" as const,

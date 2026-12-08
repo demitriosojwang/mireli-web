@@ -1,4 +1,3 @@
-import sharp from "sharp";
 import { db } from "@/lib/db";
 import { DriverError } from "@/lib/driver/errors";
 
@@ -11,6 +10,7 @@ export async function encodeDriverProfilePhoto(source: Buffer) {
 
   let jpeg: Buffer;
   try {
+    const sharp = (await import("sharp")).default;
     jpeg = await sharp(source, { limitInputPixels: 4_000_000, failOn: "warning" })
       .rotate()
       .resize(384, 384, { fit: "cover", withoutEnlargement: true })

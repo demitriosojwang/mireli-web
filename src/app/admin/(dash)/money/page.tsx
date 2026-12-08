@@ -396,6 +396,10 @@ function CreditsTab() {
         <StatCard label="Expired" value={String(data?.counts.expired || 0)} tone="warn" />
       </div>
 
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        Credit is issued for eligible refunds or operations-approved compensation only. Passengers choose whether to apply it at checkout; applied credit is recorded in the ledger and is never paid out as cash.
+      </p>
+
       <div className="overflow-x-auto rounded-lg border">
         <table className="w-full text-sm">
           <thead className="bg-muted/50">
@@ -432,7 +436,7 @@ function CreditsTab() {
             {data && data.credits.length === 0 && (
               <tr>
                 <td colSpan={6} className="p-8 text-center text-muted-foreground">
-                  No credits issued yet — late cancellations create them automatically.
+                  No credits issued yet — credit is created only when an eligible refund or approved compensation calls for it.
                 </td>
               </tr>
             )}

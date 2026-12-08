@@ -12,18 +12,14 @@ import { cn } from "@/lib/utils";
 const NAV = [
   { href: "/admin", label: "Overview" },
   { href: "/admin/bookings", label: "Bookings" },
-  { href: "/admin/routes", label: "Routes" },
-  { href: "/admin/timetable", label: "Timetable" },
+  { href: "/admin/routes", label: "Routes & timetable" },
   { href: "/admin/trips", label: "Trips" },
-  { href: "/admin/offstage-quotes", label: "Hails" },
   { href: "/admin/drivers", label: "Drivers" },
-  { href: "/admin/driver-onboarding", label: "Compliance" },
   { href: "/admin/driver-support", label: "Support" },
   { href: "/admin/driver-payout-destinations", label: "Beneficiaries" },
   { href: "/admin/money", label: "Ledger" },
   { href: "/admin/finance", label: "Finance" },
   { href: "/admin/reconciliation", label: "Recon" },
-  { href: "/admin/payments", label: "Payments" },
   { href: "/admin/config", label: "Config" },
   { href: "/admin/audit", label: "Audit" },
 ];
@@ -78,7 +74,9 @@ export function AdminChrome({ adminName, adminEmail }: { adminName: string; admi
       <nav className="border-t border-border/70" aria-label="Admin sections">
         <div className="mx-auto flex w-full max-w-md gap-1 overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:max-w-3xl sm:px-6 lg:max-w-5xl xl:max-w-6xl">
           {NAV.map((item) => {
-            const active = pathname === item.href;
+            const active = item.href === "/admin/routes"
+              ? pathname === "/admin/routes" || pathname === "/admin/timetable"
+              : pathname === item.href;
             return (
               <Link
                 key={item.href}

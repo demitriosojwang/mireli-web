@@ -11,6 +11,7 @@ import { api } from "@/lib/client";
 import { ksh } from "@/lib/format";
 import { ArrowDown, ArrowUp, Check, MapPin, Pause, Play, Plus } from "lucide-react";
 import { useState } from "react";
+import { RouteTimetableNav } from "@/components/admin/route-timetable-nav";
 
 type RouteStage = {
   id: string;
@@ -83,6 +84,7 @@ export default function AdminRoutes() {
 
   return (
     <div className="space-y-5">
+      <RouteTimetableNav />
       <div>
         <h1 className="text-lg font-semibold tracking-tight">Routes & stops</h1>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">

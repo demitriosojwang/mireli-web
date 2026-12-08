@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getPassengerSession } from "@/lib/session";
-import { audit } from "@/lib/audit";
 import { getConfig } from "@/lib/money";
 import { calculateSharedOffstageFare } from "@/lib/pricing";
 import { calculateCharterAtLocationFare } from "@/lib/charter-pricing";
@@ -158,15 +157,6 @@ export async function POST(req: NextRequest) {
         : error.code === "QUOTE_UNAVAILABLE" ? 503
         : error.code === "ADDRESS_NOT_FOUND" ? 400
         : 422;
-      await audit({
-        actorId: session.id,
-        actorName: session.name,
-        actorRole: "passenger",
-        action: "offstage.quote_failed",
-        entity: "route",
-        entityId: route.id,
-        metadata: { code: error.code, stageId: stage.id, tripId: trip.id, seats: pricedSeats, mode: hasPin ? "pin" : "address" },
-      });
       return fail(described.message, status, error.code, described.canPinOnRoute);
     }
     console.error("offstage quote failed", {
@@ -292,28 +282,6 @@ export async function POST(req: NextRequest) {
 
   if (quoteCache.size >= 300) quoteCache.clear();
   quoteCache.set(cacheKey, { body: payload, expiresAt: Date.now() + QUOTE_CACHE_TTL_MS });
-
-  await audit({
-    actorId: session.id,
-    actorName: session.name,
-    actorRole: "passenger",
-    action: "offstage.quote_ok",
-    entity: "route",
-    entityId: route.id,
-    metadata: {
-      stageId: stage.id,
-      nearestStageId: quote.nearestStage.id,
-      tripId: trip.id,
-      seats: pricedSeats,
-      distanceMeters: quote.distanceMeters,
-      degraded: quote.degraded,
-      totalAmount,
-      charter,
-      warnings: quote.warnings.length,
-      suggestions: quote.suggestions.length,
-      mode: hasPin ? "pin" : "address",
-    },
-  });
 
   return response(payload);
 }

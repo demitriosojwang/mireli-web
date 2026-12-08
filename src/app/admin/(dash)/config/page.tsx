@@ -9,7 +9,8 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/client";
 import { fmtDateTime } from "@/lib/format";
-import { Save } from "lucide-react";
+import { PlugZap, Save } from "lucide-react";
+import Link from "next/link";
 
 interface ConfigData {
   config: {
@@ -70,6 +71,18 @@ export default function AdminConfig() {
           payout timing. Policy is config-driven, never hardcoded per transaction.
         </p>
       </div>
+
+      <Card>
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div>
+            <p className="text-sm font-medium">M-Pesa gateway</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">Provider credentials, callbacks and live readiness.</p>
+          </div>
+          <Button asChild variant="outline" size="sm">
+            <Link href="/admin/payments"><PlugZap className="mr-1.5 h-4 w-4" /> Gateway settings</Link>
+          </Button>
+        </CardContent>
+      </Card>
 
       <div className="grid gap-4">
         <Card>

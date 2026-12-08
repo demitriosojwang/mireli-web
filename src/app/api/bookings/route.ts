@@ -722,7 +722,7 @@ export async function POST(req: NextRequest) {
     action: isCharter ? "booking.create.charter" : "booking.create",
     entity: "booking",
     entityId: booking.id,
-    metadata: { code: booking.code, total, platformFeeAmount, vatAmount, vatInclusive, creditApplied, cashDue, allocation: allocation.note, passengerName: fullName, passengerPhone: phone, passengerNationality: nationality, passengerGender: gender, offstage: offstageQuote ? { locked: offstageQuoteLocked, degraded: offstageDegraded, distanceMeters: offstageQuote.distanceMeters, surchargePerSeat: offstageQuote.surchargePerSeat } : undefined },
+    metadata: { code: booking.code, total, platformFeeAmount, vatAmount, vatInclusive, creditApplied, cashDue, allocation: allocation.note, passengerName: fullName, passengerPhone: phone, passengerNationality: nationality, passengerGender: gender },
   });
 
   // Fully covered by credit? Confirm immediately — no cash ever moves.

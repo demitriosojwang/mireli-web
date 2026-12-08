@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAdminData } from "@/components/admin/use-admin-data";
+import { DriverCompliancePanel } from "@/components/admin/driver-compliance-panel";
 import { MoneyStatusBadge } from "@/components/status-badges";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -53,6 +54,13 @@ export default function AdminDrivers() {
   const [edit, setEdit] = useState<DriverRow | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [busy, setBusy] = useState(false);
+  const [activeView, setActiveView] = useState<"roster" | "compliance">("roster");
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("view") !== "compliance") return;
+    const timer = window.setTimeout(() => setActiveView("compliance"), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   function openAdd() {
     setForm(EMPTY_FORM);
@@ -112,19 +120,29 @@ export default function AdminDrivers() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight">Drivers</h1>
+          <h1 className="text-lg font-semibold tracking-tight">Drivers &amp; Compliance</h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
             Everything driver-related lives here: roster, vehicles, M-Pesa payout numbers and
             per-driver earnings. Drivers have no UI in Mi-Reli — the driver app is a separate build
             that consumes the same records.
           </p>
         </div>
-        <Button onClick={openAdd}>
-          <UserPlus className="h-4 w-4" /> Add driver
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div role="tablist" aria-label="Driver management view" className="inline-flex rounded-lg border bg-muted p-1">
+            <button type="button" role="tab" aria-selected={activeView === "roster"}
+              className={`min-h-9 rounded-md px-3 text-sm font-medium ${activeView === "roster" ? "bg-background shadow-sm" : "text-muted-foreground"}`}
+              onClick={() => setActiveView("roster")}>Roster</button>
+            <button type="button" role="tab" aria-selected={activeView === "compliance"}
+              className={`min-h-9 rounded-md px-3 text-sm font-medium ${activeView === "compliance" ? "bg-background shadow-sm" : "text-muted-foreground"}`}
+              onClick={() => setActiveView("compliance")}>Compliance</button>
+          </div>
+          {activeView === "roster" && <Button onClick={openAdd}>
+            <UserPlus className="h-4 w-4" /> Add driver
+          </Button>}
+        </div>
       </div>
 
-      <div className="grid gap-3 xl:grid-cols-2">
+      {activeView === "compliance" ? <DriverCompliancePanel onApplicationsUpdated={refresh} /> : <div className="grid gap-3 xl:grid-cols-2">
         {sortedDrivers.map((d) => (
           <Card key={d.id}>
             <CardContent className="p-4">
@@ -209,7 +227,7 @@ export default function AdminDrivers() {
             </CardContent>
           </Card>
         )}
-      </div>
+      </div>}
 
       <Dialog open={addOpen || !!edit} onOpenChange={(v) => { if (!v) { setAddOpen(false); setEdit(null); } }}>
         <DialogContent className="sm:max-w-md">

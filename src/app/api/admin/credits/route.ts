@@ -9,20 +9,26 @@ export async function GET() {
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   await runOperationalTick();
 
-  const credits = await db.credit.findMany({
-    orderBy: { issuedAt: "desc" },
-    take: 200,
-    include: { passenger: true },
-  });
   const now = new Date();
-  const active = credits.filter((c) => c.status === "active" && c.expiresAt > now);
+  const activeWhere = { status: "active", expiresAt: { gt: now } };
+  const [credits, liability, activeCount, redeemedCount, expiredCount] = await Promise.all([
+    db.credit.findMany({
+      orderBy: { issuedAt: "desc" },
+      take: 200,
+      include: { passenger: true },
+    }),
+    db.credit.aggregate({ where: activeWhere, _sum: { amount: true } }),
+    db.credit.count({ where: activeWhere }),
+    db.credit.count({ where: { status: "redeemed" } }),
+    db.credit.count({ where: { OR: [{ status: "expired" }, { status: "active", expiresAt: { lte: now } }] } }),
+  ]);
 
   return NextResponse.json({
-    liability: active.reduce((s, c) => s + c.amount, 0),
+    liability: liability._sum.amount ?? 0,
     counts: {
-      active: active.length,
-      redeemed: credits.filter((c) => c.status === "redeemed").length,
-      expired: credits.filter((c) => c.status === "expired" || (c.status === "active" && c.expiresAt <= now)).length,
+      active: activeCount,
+      redeemed: redeemedCount,
+      expired: expiredCount,
     },
     credits: credits.map((c) => ({
       id: c.id,

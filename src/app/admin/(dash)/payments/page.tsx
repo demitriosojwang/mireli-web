@@ -96,7 +96,7 @@ export default function AdminPayments() {
     setBusy(true);
     try {
       const res = await api<{ message: string }>("/api/admin/payments", { method: "PUT", body: form });
-      toast({ title: "Payments updated", description: res.message });
+      toast({ title: "Gateway settings updated", description: res.message });
       setTestResult(null);
       await refresh();
       setForm(null);
@@ -152,7 +152,7 @@ export default function AdminPayments() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-lg font-semibold tracking-tight">Payments · M-Pesa Daraja</h1>
+        <h1 className="text-lg font-semibold tracking-tight">M-Pesa gateway configuration</h1>
         <p className="mt-0.5 text-xs text-muted-foreground">
           Fare collection, refunds and driver payouts all run through Daraja. Paste the API
           credentials here when your Safaricom account is ready — no code changes needed.

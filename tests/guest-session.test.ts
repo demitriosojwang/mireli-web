@@ -97,9 +97,7 @@ describe("guest passenger session", () => {
     expect((await response.json()).passenger.isGuest).toBe(true);
     expect(response.headers.get("set-cookie")).toContain("mireli_session=");
     expect(mocks.issueCredit).not.toHaveBeenCalled();
-    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
-      metadata: { welcomeCredit: 0 },
-    }));
+    expect(mocks.audit).not.toHaveBeenCalled();
   });
 
   it("does not create a guest record when session signing is unavailable", async () => {
@@ -128,9 +126,7 @@ describe("guest passenger session", () => {
 
     expect(response.status).toBe(200);
     expect(mocks.issueCredit).not.toHaveBeenCalled();
-    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
-      metadata: { welcomeCredit: 0 },
-    }));
+    expect(mocks.audit).not.toHaveBeenCalled();
   });
 
   it("retries a unique guest-phone collision but does not hide other database failures", async () => {
