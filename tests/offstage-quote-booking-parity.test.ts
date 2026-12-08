@@ -338,3 +338,113 @@ describe("quote total and checkout total agree", () => {
     expect(booking.fareAmount).toBe(750);
   });
 });
+
+describe("charter quote and checkout agree", () => {
+  /** Ask for a whole-vehicle charter quote, then book that exact token. */
+  async function quoteCharterThenBook(options: {
+    capacity: number;
+    distanceMeters: number;
+    location: { lat: number; lng: number };
+  }) {
+    mocks.tripFindUnique.mockResolvedValue({
+      id: TRIP_ID,
+      capacity: options.capacity,
+      routeId: ROUTE_ID,
+      direction: "FROM_TERMINUS",
+      trainId: "train-1",
+      shuttleSlotId: null,
+      driver: { cabType: "Van" },
+    });
+    mocks.quoteCharterCoordinate.mockResolvedValueOnce({
+      nearestStage: NEAREST_STAGE,
+      location: { latitude: options.location.lat, longitude: options.location.lng },
+      distanceMeters: options.distanceMeters,
+      degraded: false,
+      resolvedAddress: "12 Beach Road, Nyali",
+      suggestions: [],
+      warnings: [],
+    });
+
+    const quoteResponse = await quoteOffstage(post("/api/offstage-quote", {
+      ...quoteBody(1, options.location),
+      charter: true,
+    }));
+    const quote = await quoteResponse.json();
+    expect(quoteResponse.status).toBe(200);
+
+    const bookingResponse = await createBooking(post("/api/bookings", {
+      ...bookingBody(1, quote.quoteToken),
+      isCharter: true,
+      homeLocation: options.location,
+    }));
+    expect(bookingResponse.status).toBe(200);
+    const booking = (await bookingResponse.json()).booking;
+
+    return { quote, booking };
+  }
+
+  it("books a 10-seat charter at the reviewed sheet total without quoting twice", async () => {
+    const { quote, booking } = await quoteCharterThenBook({
+      capacity: 10,
+      distanceMeters: 10_000,
+      location: { lat: -4.031, lng: 39.701 },
+    });
+
+    // (430 + 100) + 25 × 10 km = 780 per seat; 10 seats = 7,800 base,
+    // 7% access fee 546, total 8,346 with 16% VAT inside it.
+    expect(quote.charter).toBe(true);
+    expect(quote.seats).toBe(10);
+    expect(quote.stageFare).toBe(430);
+    expect(quote.surchargePerSeat).toBe(250);
+    expect(quote.baseFare).toBe(7_800);
+    expect(quote.platformFeeAmount).toBe(546);
+    expect(quote.totalAmount).toBe(8_346);
+    expect(quote.vatMinor).toBe(133_536);
+
+    expect(booking.fareAmount).toBe(quote.totalAmount);
+    expect(booking.baseFareAmount).toBe(quote.baseFare);
+    expect(booking.homeSurcharge).toBe(2_500);
+    expect(booking.platformFeeAmount).toBe(quote.platformFeeAmount);
+    expect(booking.vatAmount).toBe(1_335);
+    expect(booking.vatInclusive).toBe(true);
+    expect(booking.cashDue).toBe(quote.totalAmount);
+    expect(booking.offstageQuote).toMatchObject({ distanceMeters: 10_000, nearestStageName: "Nyali Centre" });
+
+    // The reviewed distance is redeemed from the signed token: one paid lookup
+    // for the quote, none again at checkout.
+    expect(mocks.quoteCharterCoordinate).toHaveBeenCalledOnce();
+    expect(mocks.quoteCharterAddress).not.toHaveBeenCalled();
+  });
+
+  it("books a 4-seat charter at the reviewed sheet total", async () => {
+    const { quote, booking } = await quoteCharterThenBook({
+      capacity: 4,
+      distanceMeters: 7_000,
+      location: { lat: -4.032, lng: 39.702 },
+    });
+
+    // (480 + 100) + 25 × 7 km = 755 per seat; 4 seats = 3,020 base,
+    // 7% access fee 211, total 3,231.
+    expect(quote.stageFare).toBe(480);
+    expect(quote.baseFare).toBe(3_020);
+    expect(quote.platformFeeAmount).toBe(211);
+    expect(quote.totalAmount).toBe(3_231);
+    expect(booking.fareAmount).toBe(3_231);
+    expect(booking.baseFareAmount).toBe(3_020);
+    expect(booking.homeSurcharge).toBe(700);
+    expect(booking.vatAmount).toBe(517);
+    expect(mocks.quoteCharterCoordinate).toHaveBeenCalledOnce();
+  });
+
+  it("honours a charter token for a destination outside the Mombasa service area", async () => {
+    const { quote, booking } = await quoteCharterThenBook({
+      capacity: 10,
+      distanceMeters: 10_000,
+      location: { lat: -5, lng: 39.71 },
+    });
+
+    expect(booking.fareAmount).toBe(quote.totalAmount);
+    expect(mocks.quoteCharterCoordinate).toHaveBeenCalledOnce();
+    expect(mocks.quoteCharterAddress).not.toHaveBeenCalled();
+  });
+});

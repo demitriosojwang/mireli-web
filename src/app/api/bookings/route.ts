@@ -242,6 +242,10 @@ export async function POST(req: NextRequest) {
   if (!stage) {
     return NextResponse.json({ error: "Choose a published pickup or drop-off stop." }, { status: 409 });
   }
+  // The quote token names the stop the passenger chose in the planner. Keep it
+  // before a charter rewrites `stage` to the nearest stop, so the reviewed
+  // quote can still be honoured instead of being paid for twice.
+  const requestedStageId = stage.id;
   let charterDestination: { latitude: number; longitude: number } | null = null;
   let offstageDestination: { latitude: number; longitude: number } | null = null;
   if (homePickup && (!homeAddress || typeof homeAddress !== "string" || homeAddress.trim().length < 5 || homeAddress.trim().length > 200)) {
@@ -373,10 +377,13 @@ export async function POST(req: NextRequest) {
   let offstageDegraded = false;
   if (homePickup) {
     const verified = typeof offstageQuoteToken === "string" ? verifyOffstageQuote(offstageQuoteToken) : null;
+    // A private charter may leave the Mombasa service area and is not capped at
+    // the shared-hail road distance, so those two shared-only guards are skipped.
     const lockedDistance = verified && verified.routeId === route.id && verified.tripId === tripId &&
-      verified.journeyStageId === stage.id && verified.direction === direction &&
-      verified.distanceMeters >= 0 && verified.distanceMeters <= OFFSTAGE_MAX_ROAD_DISTANCE_METERS &&
-      isMombasaCoastLocation({ latitude: verified.latitude, longitude: verified.longitude })
+      verified.journeyStageId === requestedStageId && verified.direction === direction &&
+      verified.distanceMeters >= 0 &&
+      (isCharter || (verified.distanceMeters <= OFFSTAGE_MAX_ROAD_DISTANCE_METERS &&
+        isMombasaCoastLocation({ latitude: verified.latitude, longitude: verified.longitude })))
       ? verified : null;
     const lockedStage = lockedDistance
       ? route.stages.find((candidate) => candidate.id === lockedDistance.nearestStageId && candidate.order > 0)
