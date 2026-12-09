@@ -32,7 +32,7 @@ export function noFerryFreeRoute() {
 }
 
 function routeUsesFerry(route: Route): boolean {
-  return route.Legs?.some(leg => leg.Type === "Ferry" || !!leg.FerryLegDetails) === true;
+  return route.Legs?.some(leg => leg.Type === "Ferry" || leg.TravelMode === "Ferry" || !!leg.FerryLegDetails) === true;
 }
 
 /**
@@ -56,7 +56,7 @@ export function crossesMombasaChannel(origin: Coordinate, destination: Coordinat
 /** A ferry leg inside the Likoni/Mtongwe channel, i.e. the one the bypass replaces. */
 function routeUsesMombasaFerry(route: Route): boolean {
   return route.Legs?.some(leg => {
-    if (leg.Type !== "Ferry" && !leg.FerryLegDetails) return false;
+    if (leg.Type !== "Ferry" && leg.TravelMode !== "Ferry" && !leg.FerryLegDetails) return false;
     const line = leg.Geometry?.LineString;
     if (!line?.length) return false;
     return line.some(([longitude, latitude]) => latitude > -4.12 && latitude < -4.02 &&
@@ -82,7 +82,7 @@ export function normalizeAmazonDriverRoute(routes: Route[], avoidFerries: boolea
   for (const leg of legs) {
     const line = leg.Geometry?.LineString;
     const vehicle = leg.VehicleLegDetails;
-    const ferry = leg.Type === "Ferry" || !!leg.FerryLegDetails;
+    const ferry = leg.Type === "Ferry" || leg.TravelMode === "Ferry" || !!leg.FerryLegDetails;
     const summary = ferry ? leg.FerryLegDetails?.Summary?.Overview : vehicle?.Summary?.Overview;
     if (!line || line.length < 2 || line.length > 16_000 ||
         !line.every(point => point.length === 2 && point.every(Number.isFinite)) ||
@@ -132,8 +132,8 @@ async function requestAmazonRoutes(
 ) {
   const response = await new GeoRoutesClient({ region: region(), maxAttempts: 1 }).send(new CalculateRoutesCommand({
     Origin: [origin.longitude, origin.latitude], Destination: [destination.longitude, destination.latitude],
-    TravelMode: "Car", OptimizeRoutingFor: "FastestRoute", LegGeometryFormat: "Simple", TravelStepType: "TurnByTurn",
-    Languages: ["en"], ...(avoidFerries ? { Avoid: { Ferries: true }, MaxAlternatives: 2 } : {}),
+    TravelMode: "Car", OptimizeRoutingFor: "ShortestRoute", LegGeometryFormat: "Simple", TravelStepType: "TurnByTurn",
+    Languages: ["en"], ...(avoidFerries ? { Avoid: { Ferries: true }, MaxAlternatives: viaDongoKundu ? 0 : 2 } : {}),
     ...(viaDongoKundu ? { Waypoints: [{ Position: [...MTESA_BRIDGE], PassThrough: true }] } : {}),
   }), { abortSignal: AbortSignal.timeout(12_000) }).catch(() => { throw providerUnavailable(); });
   return response.Routes ?? [];

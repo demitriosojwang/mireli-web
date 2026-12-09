@@ -32,6 +32,19 @@ describe("email auth boundaries",()=>{
     expect(mocks.driverFind).toHaveBeenCalledWith({where:{email}});expect(mocks.driverCreate).not.toHaveBeenCalled();expect(result.token).toHaveLength(43);
     expect(mocks.claim).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({consumedAt:null}),data:{consumedAt:expect.any(Date)}}));
   });
+  it.each([[false, 12], [true, 14 * 24]])("uses a bounded session when rememberDevice is %s", async (rememberDevice, hours) => {
+    const id = "a".repeat(48), email = "driver@example.com", code = "123456";
+    const before = Date.now();
+    mocks.find.mockResolvedValue({id,email,channel:"email",phone:null,codeHash:challengeHash(id,code),expiresAt:new Date(before+60000),consumedAt:null,attempts:0});
+    mocks.driverFind.mockResolvedValue({id:"driver-id"});
+    mocks.driverUpdate.mockResolvedValue({id:"driver-id",email,name:"Driver",phone:null});
+    const result = await verifyChallenge({challengeId:id,code,deviceId:"device-12345",rememberDevice});
+    expect(result.expiresAt.getTime()).toBeGreaterThanOrEqual(before + hours * 3600000);
+    expect(result.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + hours * 3600000);
+    expect(mocks.revoke).toHaveBeenCalledWith(expect.objectContaining({where:{driverId:"driver-id",deviceId:"device-12345",revokedAt:null}}));
+    expect(mocks.session).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({expiresAt:result.expiresAt})}));
+  });
+
   it("binds sign-in intent to the challenge and never creates a missing account", async () => {
     const { challengeId } = await requestEmailChallenge("driver@example.com", "sign_in");
     const code = mocks.send.mock.calls[0][1];

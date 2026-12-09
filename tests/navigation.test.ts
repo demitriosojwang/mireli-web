@@ -1,9 +1,16 @@
 import {afterEach,describe,expect,it,vi} from "vitest";
 import type { Route, RouteLeg } from "@aws-sdk/client-geo-routes";
 import { crossesMombasaChannel, normalizeAmazonDriverRoute } from "@/lib/driver/amazon-location";
-import {navigationRoutingConfigured,normalizeValhallaRoute} from "@/lib/driver/navigation";
+import { db } from "@/lib/db";
+import { existsSync } from "node:fs";
+import {navigationRoutingConfigured,normalizeValhallaRoute,requestDestinationRoute} from "@/lib/driver/navigation";
 
-afterEach(()=>vi.unstubAllEnvs());
+vi.mock("node:fs", async importOriginal => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return { ...fs, existsSync: vi.fn(fs.existsSync) };
+});
+
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("open-source driver route service",()=>{
   it("accepts only a configured HTTPS Valhalla endpoint",()=>{
@@ -88,4 +95,56 @@ describe("Amazon Location route legs", () => {
     expect(crossesMombasaChannel(nyali, bamburi)).toBe(false);
     expect(crossesMombasaChannel(miritini, { latitude: -1.2864, longitude: 36.8172 })).toBe(false);
   });
+});
+
+it("uses private routing for free map destinations when Amazon is unavailable", async () => {
+  vi.stubEnv("VALHALLA_URL", "https://routing.mireli.co.ke/route");
+  vi.stubEnv("VALHALLA_API_TOKEN", "t".repeat(40));
+  vi.stubEnv("DRIVER_AUTH_SECRET", "s".repeat(40));
+  vi.stubEnv("DRIVER_DOCUMENT_BUCKET", "");
+  vi.spyOn(db.driverRateLimit, "upsert").mockResolvedValue({count: 2} as never);
+  const fetchRoute = vi.fn().mockResolvedValue(Response.json({trip:{legs:[{
+    shape:"encoded-polyline",summary:{length:30,time:1800},maneuvers:[
+      {instruction:"Dongo Kundu Bypass",length:30,time:1800,begin_shape_index:0,end_shape_index:12},
+    ],
+  }]}}));
+  vi.stubGlobal("fetch", fetchRoute);
+  const origin = {latitude:-4.1143,longitude:39.63691};
+  const destination = {latitude:-4.0348,longitude:39.5942};
+  await expect(requestDestinationRoute("driver-coast", {origin,destination,avoidFerries:true}))
+    .resolves.toMatchObject({provider:"valhalla",distanceMeters:30000});
+  expect(JSON.parse(fetchRoute.mock.calls[0][1].body)).toMatchObject({
+    locations:[
+      {lat:origin.latitude,lon:origin.longitude,type:"break"},
+      {lat:-4.0734347,lon:39.5763768,type:"through"},
+      {lat:destination.latitude,lon:destination.longitude,type:"break"},
+    ],
+    costing_options:{auto:{use_ferry:0}},
+  });
+});
+
+it("routes directly on the private network once the AWS host marks it ready", async () => {
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("AWS_REGION", "eu-north-1");
+  vi.stubEnv("DRIVER_DOCUMENT_BUCKET", "test-bucket");
+  vi.stubEnv("VALHALLA_URL", "");
+  vi.stubEnv("VALHALLA_API_TOKEN", "secret".repeat(8));
+  vi.stubEnv("DRIVER_AUTH_SECRET", "s".repeat(40));
+  vi.mocked(existsSync).mockReturnValueOnce(true);
+  vi.spyOn(db.driverRateLimit, "upsert").mockResolvedValue({count: 2} as never);
+  const fetchRoute = vi.fn().mockResolvedValue(Response.json({trip:{legs:[{
+    shape:"encoded-polyline",summary:{length:30,time:1800},maneuvers:[
+      {instruction:"Dongo Kundu Bypass",length:30,time:1800,begin_shape_index:0,end_shape_index:12},
+    ],
+  }]}}));
+  vi.stubGlobal("fetch", fetchRoute);
+  await expect(requestDestinationRoute("driver-coast", {
+    origin:{latitude:-4.1143,longitude:39.63691},
+    destination:{latitude:-4.0348,longitude:39.5942},
+    avoidFerries:true,
+  })).resolves.toMatchObject({provider:"valhalla",distanceMeters:30000});
+  expect(existsSync).toHaveBeenCalledWith("/app/.local/private-routing-ready");
+  expect(fetchRoute).toHaveBeenCalledWith("http://mireli-valhalla:8002/route", expect.objectContaining({
+    headers: {"content-type":"application/json",accept:"application/json"},
+  }));
 });
