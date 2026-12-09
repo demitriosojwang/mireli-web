@@ -42,7 +42,7 @@ export function driverServiceStatus() {
   const emailSignInOpen=isLocalDemoEnabled() || emailSignInConfigured();
   const registrationOpen=driverRegistrationConfigured();
   return {apiVersion: "v1", driverEntryIntent: true, simulation: isLocalDemoEnabled(), phoneSignInOpen,emailSignInOpen, registrationOpen,
-    navigationOpen:navigationRoutingConfigured(), destinationSearchOpen:amazonLocationConfigured(), satelliteOpen:amazonLocationConfigured(),
+    navigationOpen:navigationRoutingConfigured(), destinationSearchOpen:amazonLocationConfigured(), destinationNavigationOpen:navigationRoutingConfigured(), satelliteOpen:amazonLocationConfigured(),
     trackingOpen: true,
     supportEmail: "mirelisgr001@gmail.com",
     message: !phoneSignInOpen && !emailSignInOpen ? "Driver email sign-in is not configured yet." :

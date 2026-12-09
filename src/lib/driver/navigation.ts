@@ -1,8 +1,10 @@
 import {createHmac} from "node:crypto";
 import {isIP} from "node:net";
+import {existsSync} from "node:fs";
 import {db} from "@/lib/db";
 import {DriverError} from "./errors";
-import {amazonLocationConfigured, calculateAmazonDriverRoute, crossesMombasaChannel} from "./amazon-location";
+import {amazonLocationConfigured, calculateAmazonDriverRoute} from "./amazon-location";
+import {dongoKunduWaypoint} from "./dongo-kundu";
 
 type Coordinate={latitude:number;longitude:number};
 type Maneuver={instruction:string;distanceMeters:number;durationSeconds:number;beginShapeIndex:number;endShapeIndex:number};
@@ -10,8 +12,8 @@ type Maneuver={instruction:string;distanceMeters:number;durationSeconds:number;b
 const object=(value:unknown):Record<string,unknown>|null=>value&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:null;
 function coordinate(value:unknown,name:string):Coordinate {
   const point=object(value),latitude=point?.latitude,longitude=point?.longitude;
-  if(typeof latitude!=="number"||!Number.isFinite(latitude)||latitude < -5.2||latitude > -2.0||
-    typeof longitude!=="number"||!Number.isFinite(longitude)||longitude < 38.0||longitude > 42.2||latitude===0&&longitude===0)
+  if(typeof latitude!=="number"||!Number.isFinite(latitude)||latitude < -4.9||latitude > 5.2||
+    typeof longitude!=="number"||!Number.isFinite(longitude)||longitude < 33.8||longitude > 42.1||latitude===0&&longitude===0)
     throw new DriverError(400,"INVALID_COORDINATE",`${name} is outside the supported route area.`);
   return {latitude,longitude};
 }
@@ -71,17 +73,28 @@ export async function enforceRouteLimit(driverId:string, kind="route", perDriver
 }
 
 export function navigationRoutingConfigured() {
-  return amazonLocationConfigured() || valhallaConfigured();
+  return amazonLocationConfigured() || valhallaEndpoint() !== undefined;
 }
 
-function valhallaConfigured() {
-  const raw=process.env.VALHALLA_URL;
-  if(!raw)return false;
-  const token=process.env.VALHALLA_API_TOKEN;
-  if(!token||token.length<32)return false;
-  try {const url=new URL(raw);return url.protocol==="https:"&&!url.username&&!url.password&&!url.search&&!url.hash&&url.pathname.endsWith("/route")&&
-    !isIP(url.hostname)&&url.hostname!=="localhost"&&!url.hostname.endsWith(".local");}
-  catch{return false;}
+const privateRouterUrl = "http://mireli-valhalla:8002/route";
+const privateRouterMarker = "/app/.local/private-routing-ready";
+
+function valhallaEndpoint(): string | undefined {
+  const configured = process.env.VALHALLA_URL;
+  if (!configured) {
+    // The marker is created after the router passes a check on the isolated Docker network.
+    return amazonLocationConfigured() && existsSync(privateRouterMarker) ? privateRouterUrl : undefined;
+  }
+  const token = process.env.VALHALLA_API_TOKEN;
+  if (!token || token.length < 32) return undefined;
+  try {
+    const url = new URL(configured);
+    if (url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash &&
+        url.pathname.endsWith("/route") && !isIP(url.hostname) && url.hostname !== "localhost" &&
+        !url.hostname.endsWith(".local")) return configured;
+  } catch {
+    return undefined;
+  }
 }
 
 async function boundedRouteResponse(response:Response,maxBytes=2_000_000) {
@@ -123,24 +136,23 @@ export async function requestDriverRoute(driverId:string,input:Record<string,unk
     if(!targetRow)throw new DriverError(404,"ROUTE_TARGET_NOT_FOUND","That stop is not part of an active assignment on your account.");
     target=coordinate({latitude:targetRow.lat,longitude:targetRow.lng},"Assigned stop");
   }
-  if(metersBetween(origin,target)>300000)throw new DriverError(400,"ROUTE_TOO_FAR","This route is outside the supported Mombasa service area.");
+  if(metersBetween(origin,target)>300000)throw new DriverError(400,"ROUTE_TOO_FAR","Open Google Maps for assigned routes longer than 300 km.");
   await enforceRouteLimit(driverId);
   const avoidFerries = input.avoidFerries === true;
   return calculateServiceRoute(origin, target, avoidFerries);
 }
 
-async function requestValhallaRoute(origin: Coordinate, target: Coordinate, avoidFerries: boolean, viaDongoKundu: boolean) {
-  const endpoint=process.env.VALHALLA_URL!;
+async function requestValhallaRoute(endpoint: string, origin: Coordinate, target: Coordinate, avoidFerries: boolean, via?: Coordinate) {
   const headers:Record<string,string>={"content-type":"application/json",accept:"application/json"};
-  if(process.env.VALHALLA_API_TOKEN)headers.authorization=`Bearer ${process.env.VALHALLA_API_TOKEN}`;
+  if(endpoint !== privateRouterUrl && process.env.VALHALLA_API_TOKEN)headers.authorization=`Bearer ${process.env.VALHALLA_API_TOKEN}`;
   const locations = [{lat:origin.latitude,lon:origin.longitude,type:"break"},
-    ...(viaDongoKundu ? [{lat:-4.0743,lon:39.5795,type:"through"}] : []),
+    ...(via ? [{lat:via.latitude,lon:via.longitude,type:"through"}] : []),
     {lat:target.latitude,lon:target.longitude,type:"break"}];
   let response:Response;
   try {
     response=await fetch(endpoint,{method:"POST",headers,redirect:"error",signal:AbortSignal.timeout(12000),body:JSON.stringify({locations,costing:"auto",
       // use_ferry is a 0..1 preference. 0 avoids ferries unless the graph has no road.
-      ...(avoidFerries ? {costing_options:{auto:{use_ferry:0}}} : {}),units:"kilometers",directions_options:{units:"kilometers",language:"en-US"}})});
+      costing_options:{auto:avoidFerries ? {use_ferry:0} : {shortest:true}},units:"kilometers",directions_options:{units:"kilometers",language:"en-US"}})});
   } catch {throw new DriverError(502,"ROUTE_PROVIDER_UNAVAILABLE","Route guidance could not connect. Try again or use your map app.");}
   if(!response.ok)throw new DriverError(502,"ROUTE_PROVIDER_UNAVAILABLE","Route guidance could not calculate this drive. Try again or use your map app.");
   let payload:unknown;
@@ -152,18 +164,17 @@ async function requestValhallaRoute(origin: Coordinate, target: Coordinate, avoi
 }
 
 export async function calculateServiceRoute(origin: Coordinate, target: Coordinate, avoidFerries: boolean) {
-  if (!valhallaConfigured()) return calculateAmazonDriverRoute(origin, target, avoidFerries);
-  const viaDongoKundu = avoidFerries && crossesMombasaChannel(origin, target);
-  const route = await requestValhallaRoute(origin, target, avoidFerries, viaDongoKundu)
-    .catch(async error => {
-      if (!viaDongoKundu) throw error;
-      return requestValhallaRoute(origin, target, avoidFerries, false);
-    });
-  return route;
+  const endpoint = valhallaEndpoint();
+  if (!endpoint) return calculateAmazonDriverRoute(origin, target, avoidFerries);
+  const via = dongoKunduWaypoint(origin, target, avoidFerries);
+  return requestValhallaRoute(endpoint, origin, target, avoidFerries, via).catch(error => {
+    if (!via) throw error;
+    return requestValhallaRoute(endpoint, origin, target, avoidFerries);
+  });
 }
 
 export async function requestDestinationRoute(driverId: string, input: Record<string, unknown>) {
-  if (!amazonLocationConfigured()) throw new DriverError(503, "NAVIGATION_NOT_CONFIGURED", "In-app routing is unavailable. Open Google Maps to continue.");
+  if (!navigationRoutingConfigured()) throw new DriverError(503, "NAVIGATION_NOT_CONFIGURED", "In-app routing is unavailable. Open Google Maps to continue.");
   function kenyaPoint(value: unknown): Coordinate {
     const point = object(value);
     const lat = point?.latitude, lon = point?.longitude;
@@ -176,5 +187,5 @@ export async function requestDestinationRoute(driverId: string, input: Record<st
   const origin = kenyaPoint(input.origin), destination = kenyaPoint(input.destination);
   if (metersBetween(origin, destination) > 500_000) throw new DriverError(400, "ROUTE_TOO_FAR", "Open Google Maps for destinations more than 500 km away.");
   await enforceRouteLimit(driverId, "destination", 6, 120);
-  return calculateAmazonDriverRoute(origin, destination, input.avoidFerries === true);
+  return calculateServiceRoute(origin, destination, input.avoidFerries === true);
 }
