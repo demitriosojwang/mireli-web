@@ -12,10 +12,28 @@ export default function PrivacyPage() {
       <main className="mx-auto w-full max-w-md flex-1 px-4 py-6 text-sm leading-relaxed text-muted-foreground">
         <h1 className="text-lg font-bold text-foreground">Privacy Policy</h1>
         <p className="mt-1 text-xs">
-          Last updated: 14 November 2026 · Mi-Reli (Mireli SGR Pilot), Mombasa, Kenya
+          Last updated: 10 December 2026 · Mi-Reli, Mombasa, Kenya
         </p>
 
         <div className="mt-5 space-y-5 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:text-foreground [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-2 [&_p]:mt-1 [&_li]:mt-1">
+          <section id="account-deletion" className="scroll-mt-6">
+            <h2>Request deletion of your Mireli Driver account</h2>
+            <p>
+              In Mireli Driver, open Account and choose Request account deletion. You can also
+              request deletion without the app by{" "}
+              <a href="mailto:mirelisgr001@gmail.com?subject=Mireli%20Driver%20account%20deletion">
+                emailing Mireli Support
+              </a>{" "}
+              from the email address registered to your driver account. Ask us to delete your
+              account and associated personal data. Support may verify that the account is yours.
+              Keep passwords and sign-in codes out of your request.
+            </p>
+            <p>
+              Section 4 explains what Mireli keeps and why. Completed booking records may be
+              retained in anonymised form for accounting.
+            </p>
+          </section>
+
           <section>
             <h2>1. Data we collect</h2>
             <ul className="list-disc space-y-0.5 pl-4">
@@ -23,6 +41,7 @@ export default function PrivacyPage() {
               <li>Booking data: journey, date, train, stage, pickup or drop-off choice, seat count, and fare.</li>
               <li>Payment data: M-Pesa references and amounts. We do not store M-Pesa PINs or card details.</li>
               <li>Driver data (for drivers): vehicle, plate, stage eligibility and payout contact details.</li>
+              <li>Mireli Driver also collects the email address you use to sign in, application details, verification documents you submit, and any support messages you send.</li>
             </ul>
           </section>
 
@@ -44,7 +63,19 @@ export default function PrivacyPage() {
               transactions.
             </p>
             <p>
-              When a driver searches for a destination or requests a route, Mireli shares the search and relevant location with Amazon Location Service to return places and directions. If you choose an off-stage shared ride on an enabled route, Mireli sends your address to Amazon Location Service for a one-time geocode and driving-distance quote. Mireli does not save the resulting map coordinates; your address remains in the booking record and is shared with the assigned driver so they can reach you. Satellite imagery and routing data are subject to the{" "}
+              When trip-location sharing is active, Mireli Driver sends your precise position during
+              the assigned trip, including while the app is in the background. A persistent
+              notification shows when sharing is active and lets you stop it. The passenger
+              booked on that trip can see a recent position and estimated arrival while the trip
+              is eligible for tracking. Mireli stores the latest reported position for the trip.
+            </p>
+            <p>
+              Mireli uses Amazon Location Service for destination search, satellite imagery and
+              some route calculations. Mireli also calculates driving directions through its private
+              routing service. If you choose an off-stage shared ride on an enabled route, Mireli
+              sends your address to Amazon Location Service for a one-time geocode and driving-distance
+              quote. Mireli does not save the resulting map coordinates. Your address remains in the
+              booking record and is shared with the assigned driver. Amazon map data are subject to the{" "}
               <a href="https://docs.aws.amazon.com/location/latest/developerguide/data-attribution.html">Amazon Location data attributions</a>.
             </p>
           </section>
@@ -77,10 +108,9 @@ export default function PrivacyPage() {
               accounting.
             </p>
             <p className="text-xs">
-              ODPC registration status: not yet confirmed. Mi-Reli does not enable precise location
-              tracking or open managed bookings until registration is confirmed and a data
-              protection impact assessment is complete. This notice will be updated once the
-              status changes.
+              Mireli has confirmed its registration with the Office of the Data Protection
+              Commissioner and completed a data protection impact assessment for precise
+              active-trip location sharing.
             </p>
           </section>
 
