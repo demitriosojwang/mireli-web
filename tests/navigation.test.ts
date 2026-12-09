@@ -1,6 +1,6 @@
 import {afterEach,describe,expect,it,vi} from "vitest";
 import type { Route, RouteLeg } from "@aws-sdk/client-geo-routes";
-import { normalizeAmazonDriverRoute } from "@/lib/driver/amazon-location";
+import { crossesMombasaChannel, normalizeAmazonDriverRoute } from "@/lib/driver/amazon-location";
 import {navigationRoutingConfigured,normalizeValhallaRoute} from "@/lib/driver/navigation";
 
 afterEach(()=>vi.unstubAllEnvs());
@@ -20,6 +20,11 @@ describe("open-source driver route service",()=>{
     ]}]}});
     expect(result).toEqual({provider:"valhalla",geometry:"encoded-polyline",distanceMeters:12340,durationSeconds:900,
       maneuvers:[{instruction:"Turn left <script>unsupported</script>",distanceMeters:400,durationSeconds:30,beginShapeIndex:0,endShapeIndex:12}]});
+  });
+  it("reads has_ferry instead of assuming use_ferry:0 excluded ferries",()=>{
+    const ferry=normalizeValhallaRoute({trip:{summary:{has_ferry:true},legs:[{shape:"abcde",summary:{length:12.3,time:900,has_ferry:true},
+      maneuvers:[{instruction:"Board ferry",length:1.2,time:600,begin_shape_index:0,end_shape_index:4,type:28}]}]}},true);
+    expect(ferry).toMatchObject({includesFerry:true,ferryAvoidanceFailed:true});
   });
   it("rejects malformed, empty, oversized, and impossible routes",()=>{
     expect(()=>normalizeValhallaRoute(null)).toThrow();
@@ -61,10 +66,26 @@ describe("Amazon Location route legs", () => {
     expect(route.maneuvers.at(-1)?.endShapeIndex).toBe(3);
   });
 
-  it("uses a road-only alternative or explicitly rejects a ferry-only result", () => {
+  it("prefers a road-only alternative and surfaces a ferry-only result instead of failing", () => {
     expect(normalizeAmazonDriverRoute([crossing, bypass], true)).toMatchObject({
       includesFerry: false, distanceMeters: 22000, durationSeconds: 1600,
     });
-    expect(() => normalizeAmazonDriverRoute([crossing], true)).toThrow("No ferry-free route found");
+    // Avoidance is best-effort in the provider. A returned ferry route is shown
+    // (flagged) rather than turned into a dead-end "no route" error.
+    expect(normalizeAmazonDriverRoute([crossing], true)).toMatchObject({
+      includesFerry: true, distanceMeters: 18300, durationSeconds: 3870, ferryAvoidanceFailed: true,
+    });
+    expect(normalizeAmazonDriverRoute([crossing], false)).not.toHaveProperty("ferryAvoidanceFailed");
+  });
+
+  it("adds the Dongo Kundu bypass only for channel crossings", () => {
+    const likoni = { latitude: -4.0795, longitude: 39.6652 };
+    const miritini = { latitude: -4.0214, longitude: 39.5802 };
+    const nyali = { latitude: -4.0169, longitude: 39.7167 };
+    const bamburi = { latitude: -3.9939, longitude: 39.7231 };
+    expect(crossesMombasaChannel(likoni, miritini)).toBe(true);
+    expect(crossesMombasaChannel(miritini, likoni)).toBe(true);
+    expect(crossesMombasaChannel(nyali, bamburi)).toBe(false);
+    expect(crossesMombasaChannel(miritini, { latitude: -1.2864, longitude: 36.8172 })).toBe(false);
   });
 });

@@ -2,7 +2,7 @@ import {createHmac} from "node:crypto";
 import {isIP} from "node:net";
 import {db} from "@/lib/db";
 import {DriverError} from "./errors";
-import {amazonLocationConfigured, calculateAmazonDriverRoute, noFerryFreeRoute} from "./amazon-location";
+import {amazonLocationConfigured, calculateAmazonDriverRoute, crossesMombasaChannel} from "./amazon-location";
 
 type Coordinate={latitude:number;longitude:number};
 type Maneuver={instruction:string;distanceMeters:number;durationSeconds:number;beginShapeIndex:number;endShapeIndex:number};
@@ -32,9 +32,10 @@ export function normalizeValhallaRoute(value:unknown, avoidFerries = false) {
     throw new DriverError(502,"ROUTE_UNAVAILABLE","A driving route could not be calculated.");
   const raw=leg?.maneuvers;
   if(!Array.isArray(raw)||raw.length<1||raw.length>120)throw new DriverError(502,"ROUTE_UNAVAILABLE","Route guidance is unavailable.");
+  // Valhalla's use_ferry=0 is a strong preference, not an exclusion: a ferry route
+  // can still come back. Read the legs and report the ferry instead of refusing it.
   const includesFerry = object(trip?.summary)?.has_ferry === true || summary?.has_ferry === true ||
     raw.some(item => { const step = object(item); return step?.ferry === true || step?.type === 28 || step?.type === 29; });
-  if (avoidFerries && includesFerry) throw noFerryFreeRoute();
   const maneuvers:Maneuver[]=[];
   for(const item of raw){
     const row=object(item),instruction=row?.instruction,length=row?.length,time=row?.time,begin=row?.begin_shape_index,end=row?.end_shape_index;
@@ -44,7 +45,8 @@ export function normalizeValhallaRoute(value:unknown, avoidFerries = false) {
       durationSeconds:Math.max(0,Math.round(time)),beginShapeIndex:begin as number,endShapeIndex:end as number});
   }
   if(!maneuvers.length)throw new DriverError(502,"ROUTE_UNAVAILABLE","Route guidance is unavailable.");
-  return {provider:"valhalla",geometry:shape,distanceMeters:Math.round(distanceKm*1000),durationSeconds:Math.round(timeSeconds),...(includesFerry ? { includesFerry } : {}),maneuvers};
+  return {provider:"valhalla",geometry:shape,distanceMeters:Math.round(distanceKm*1000),durationSeconds:Math.round(timeSeconds),
+    ...(includesFerry ? { includesFerry } : {}), ...(avoidFerries && includesFerry ? { ferryAvoidanceFailed: true } : {}),maneuvers};
 }
 
 function rateKey(driverId:string) {
@@ -127,15 +129,18 @@ export async function requestDriverRoute(driverId:string,input:Record<string,unk
   return calculateServiceRoute(origin, target, avoidFerries);
 }
 
-export async function calculateServiceRoute(origin: Coordinate, target: Coordinate, avoidFerries: boolean) {
-  if (!valhallaConfigured()) return calculateAmazonDriverRoute(origin, target, avoidFerries);
+async function requestValhallaRoute(origin: Coordinate, target: Coordinate, avoidFerries: boolean, viaDongoKundu: boolean) {
   const endpoint=process.env.VALHALLA_URL!;
   const headers:Record<string,string>={"content-type":"application/json",accept:"application/json"};
   if(process.env.VALHALLA_API_TOKEN)headers.authorization=`Bearer ${process.env.VALHALLA_API_TOKEN}`;
+  const locations = [{lat:origin.latitude,lon:origin.longitude,type:"break"},
+    ...(viaDongoKundu ? [{lat:-4.0743,lon:39.5795,type:"through"}] : []),
+    {lat:target.latitude,lon:target.longitude,type:"break"}];
   let response:Response;
   try {
-    response=await fetch(endpoint,{method:"POST",headers,redirect:"error",signal:AbortSignal.timeout(12000),body:JSON.stringify({locations:[
-      {lat:origin.latitude,lon:origin.longitude,type:"break"},{lat:target.latitude,lon:target.longitude,type:"break"}],costing:"auto",...(avoidFerries ? {costing_options:{auto:{use_ferry:0}}} : {}),units:"kilometers",directions_options:{units:"kilometers",language:"en-US"}})});
+    response=await fetch(endpoint,{method:"POST",headers,redirect:"error",signal:AbortSignal.timeout(12000),body:JSON.stringify({locations,costing:"auto",
+      // use_ferry is a 0..1 preference. 0 avoids ferries unless the graph has no road.
+      ...(avoidFerries ? {costing_options:{auto:{use_ferry:0}}} : {}),units:"kilometers",directions_options:{units:"kilometers",language:"en-US"}})});
   } catch {throw new DriverError(502,"ROUTE_PROVIDER_UNAVAILABLE","Route guidance could not connect. Try again or use your map app.");}
   if(!response.ok)throw new DriverError(502,"ROUTE_PROVIDER_UNAVAILABLE","Route guidance could not calculate this drive. Try again or use your map app.");
   let payload:unknown;
@@ -144,6 +149,17 @@ export async function calculateServiceRoute(origin: Coordinate, target: Coordina
     throw new DriverError(502,"ROUTE_RESPONSE_INVALID","Route guidance returned an invalid response.");
   }
   return normalizeValhallaRoute(payload, avoidFerries);
+}
+
+export async function calculateServiceRoute(origin: Coordinate, target: Coordinate, avoidFerries: boolean) {
+  if (!valhallaConfigured()) return calculateAmazonDriverRoute(origin, target, avoidFerries);
+  const viaDongoKundu = avoidFerries && crossesMombasaChannel(origin, target);
+  const route = await requestValhallaRoute(origin, target, avoidFerries, viaDongoKundu)
+    .catch(async error => {
+      if (!viaDongoKundu) throw error;
+      return requestValhallaRoute(origin, target, avoidFerries, false);
+    });
+  return route;
 }
 
 export async function requestDestinationRoute(driverId: string, input: Record<string, unknown>) {
