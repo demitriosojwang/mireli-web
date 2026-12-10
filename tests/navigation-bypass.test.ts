@@ -48,6 +48,16 @@ describe("Dongo Kundu routing request", () => {
     expect(result).toMatchObject({provider: "amazon-location", includesFerry: false});
   });
 
+  it("does not detour a Diani to Miritini drive through the bypass", async () => {
+    sent.length = 0;
+    const diani = { latitude: -4.29, longitude: 39.57 };
+    routes = [roadRoute([diani.longitude, diani.latitude], [miritini.longitude, miritini.latitude])];
+    const result = await calculateAmazonDriverRoute(diani, miritini, true);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toHaveProperty("Waypoints");
+    expect(result.includesFerry).toBe(false);
+  });
+
   it("does not detour a north-mainland drive through the bypass", async () => {
     sent.length = 0;
     routes = [roadRoute([nyali.longitude, nyali.latitude], [bamburi.longitude, bamburi.latitude])];

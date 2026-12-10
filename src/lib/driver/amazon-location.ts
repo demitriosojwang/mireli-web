@@ -43,14 +43,39 @@ function routeUsesFerry(route: Route): boolean {
  */
 const MTESA_BRIDGE: [number, number] = [39.5795, -4.0743];
 
-/** Likoni Ferry and the South Coast lie south of the island's southern tip. */
-const SOUTH_COAST_LATITUDE = -4.078;
+/**
+ * Middle of the Likoni channel water, as [longitude, latitude], from the Port Reitz
+ * creek mouth to the open sea. The channel runs east to west but it bends, so the
+ * two shores are read from this line and not from one latitude.
+ */
+const LIKONI_CHANNEL: [number, number][] = [
+  [39.6245, -4.0555], [39.6470, -4.0615], [39.6665, -4.0655],
+  [39.6900, -4.0685], [39.7350, -4.0705],
+];
 
+/** True when the two flat segments cross, each one given as [longitude, latitude]. */
+function segmentsCross([x1, y1]: [number, number], [x2, y2]: [number, number],
+  [x3, y3]: [number, number], [x4, y4]: [number, number]) {
+  const side = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) =>
+    (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  const first = side(x3, y3, x4, y4, x1, y1), second = side(x3, y3, x4, y4, x2, y2);
+  const third = side(x1, y1, x2, y2, x3, y3), fourth = side(x1, y1, x2, y2, x4, y4);
+  return (first > 0) !== (second > 0) && (third > 0) !== (fourth > 0);
+}
+
+/**
+ * True when the drive has to cross the Likoni channel, so the ferry or the Dongo
+ * Kundu bypass is needed. A start and an end on the same shore give false, also for
+ * places next to the creek, where one latitude cannot tell the two shores apart.
+ */
 export function crossesMombasaChannel(origin: Coordinate, destination: Coordinate) {
   const inCoast = (point: Coordinate) => point.latitude > -4.9 && point.latitude < -3.5 &&
     point.longitude > 39.3 && point.longitude < 39.95;
-  return inCoast(origin) && inCoast(destination) &&
-    (origin.latitude < SOUTH_COAST_LATITUDE) !== (destination.latitude < SOUTH_COAST_LATITUDE);
+  if (!inCoast(origin) || !inCoast(destination)) return false;
+  const from: [number, number] = [origin.longitude, origin.latitude];
+  const to: [number, number] = [destination.longitude, destination.latitude];
+  return LIKONI_CHANNEL.slice(1).some((point, index) =>
+    segmentsCross(from, to, LIKONI_CHANNEL[index], point));
 }
 
 /** A ferry leg inside the Likoni/Mtongwe channel, i.e. the one the bypass replaces. */

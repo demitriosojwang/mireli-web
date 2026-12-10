@@ -95,6 +95,22 @@ describe("Amazon Location route legs", () => {
     expect(crossesMombasaChannel(nyali, bamburi)).toBe(false);
     expect(crossesMombasaChannel(miritini, { latitude: -1.2864, longitude: 36.8172 })).toBe(false);
   });
+
+  it("keeps the two shores apart for places next to the creek", () => {
+    const likoni = { latitude: -4.0795, longitude: 39.6652 };
+    const miritini = { latitude: -4.0214, longitude: 39.5802 };
+    // South coast places north of the old cut, and the west mainland shore.
+    const shellyBeach = { latitude: -4.0736, longitude: 39.6963 };
+    const changamwe = { latitude: -4.0345, longitude: 39.61 };
+    const diani = { latitude: -4.29, longitude: 39.57 };
+    const islandTown = { latitude: -4.0625, longitude: 39.6797 };
+    expect(crossesMombasaChannel(likoni, shellyBeach)).toBe(false);
+    expect(crossesMombasaChannel(shellyBeach, likoni)).toBe(false);
+    expect(crossesMombasaChannel(diani, miritini)).toBe(false);
+    expect(crossesMombasaChannel(changamwe, likoni)).toBe(true);
+    expect(crossesMombasaChannel(islandTown, likoni)).toBe(true);
+    expect(crossesMombasaChannel(islandTown, miritini)).toBe(false);
+  });
 });
 
 it("uses private routing for free map destinations when Amazon is unavailable", async () => {
