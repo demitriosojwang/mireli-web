@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Mireli</string>
+    <string name="default_url">https://mireli.co.ke</string>
+    <string name="loading">Connecting to Mireli SGR Transit…</string>
+    <string name="offline_title">You are currently offline</string>
+    <string name="offline_message">Please check your internet connection to continue using Mireli.</string>
+    <string name="retry">Retry</string>
+</resources>

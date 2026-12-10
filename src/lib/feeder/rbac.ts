@@ -118,12 +118,16 @@ export function canAccessAdmin(session: Session | null): boolean {
 export const ADMIN_EMAILS: string[] = [
   'demitri@msafiri.co.ke',
   'admin@msafiri.co.ke',
+  'demitri@mireli.co.ke',
+  'admin@mireli.co.ke',
+  'owner@mireli.co.ke',
 ];
 
 // Known driver phone numbers → driver sessions (in production, from database)
 export const DRIVER_PHONES: Record<string, { name: string; cabId: string }> = {
-  '+254722334455': { name: 'Mwangi', cabId: 'c9' },
-  '+254733445566': { name: 'Amani', cabId: 'c2' },
+  // cabId = the vehicle id in the DB (canonical rows from prisma/seed.ts)
+  '+254722334455': { name: 'Mwangi', cabId: 'veh-u-mwangi' },
+  '+254733445566': { name: 'Amani', cabId: 'veh-u-amani' },
 };
 
 // Detect what role(s) an account should have based on email or phone.

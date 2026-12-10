@@ -136,6 +136,7 @@ export type Booking = {
   kind: BookingKind;
   seatsReserved: number;
   farePaid: number;
+  boardingPin?: string;           // 4-digit Uber-style Boarding PIN (e.g. "7294")
   createdAt: number;
   isMine?: boolean;
   vehicleTypePreference?: CabType;  // what vehicle type the passenger requested

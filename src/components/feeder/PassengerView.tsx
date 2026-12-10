@@ -9,7 +9,7 @@ import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
-import { STAGES, TRAINS, TRAINS_BY_DIR, fmtDateShort } from '@/lib/feeder/seed';
+import { fmtDateShort } from '@/lib/feeder/reference';
 import { computeTripTiming, nudgeFare, computeFare } from '@/lib/feeder/calc';
 import type { Cab, Stage, Train } from '@/lib/feeder/types';
 import { useFeederStore } from '@/store/feeder-store';
@@ -18,8 +18,10 @@ import { LeaveCountdownBadge } from './TripTiming';
 import { BookingSheet } from './BookingSheet';
 import { PaymentSheet } from './PaymentSheet';
 import { PassengerLiveTracking } from './PassengerLiveTracking';
+import { PassengerSosButton } from './PassengerSafetySuite';
 import { DatePicker } from './DatePicker';
 import { SeatStepper } from './SeatStepper';
+import { CoastalMap } from './CoastalMap';
 import {
   Train as TrainIcon,
   MapPin,
@@ -59,6 +61,8 @@ export function PassengerView() {
   const cabs = useFeederStore(s => s.cabs);
   const bookings = useFeederStore(s => s.bookings);
   const settings = useFeederStore(s => s.settings);
+  const stages = useFeederStore(s => s.stages);
+  const trains = useFeederStore(s => s.trains);
 
   const [selectedCab, setSelectedCab] = useState<Cab | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -66,8 +70,10 @@ export function PassengerView() {
 
   const myBookings = bookings.filter(b => b.status !== 'cancelled' && b.isMine);
 
-  const trains = direction === 'inbound' ? TRAINS_BY_DIR.inbound : TRAINS_BY_DIR.outbound;
-  const selectedTrain = trains.find(t => t.id === selectedTrainId) ?? trains[0];
+  const dirTrains = direction === 'inbound'
+    ? trains.filter(t => t.direction === 'inbound')
+    : trains.filter(t => t.direction === 'outbound');
+  const selectedTrain = dirTrains.find(t => t.id === selectedTrainId) ?? dirTrains[0];
 
   // For outbound (from terminus), stages are drop-off points, not pickup points
   const pointLabel = direction === 'inbound' ? 'pickup' : 'drop-off';
@@ -76,7 +82,7 @@ export function PassengerView() {
   // Group stages by area for the picker
   const stagesByArea = useMemo(() => {
     const map = new Map<string, Stage[]>();
-    for (const s of STAGES) {
+    for (const s of stages) {
       if (!map.has(s.area)) map.set(s.area, []);
       map.get(s.area)!.push(s);
     }
@@ -119,17 +125,37 @@ export function PassengerView() {
 
   return (
     <div className="space-y-4 pb-4">
-      {/* Direction toggle */}
-      <Tabs value={direction} onValueChange={(v) => setDirection(v as 'inbound' | 'outbound')}>
-        <TabsList className="grid grid-cols-2 w-full">
-          <TabsTrigger value="inbound" className="flex items-center gap-1.5">
-            <Navigation className="w-3.5 h-3.5" /> To Terminus
-          </TabsTrigger>
-          <TabsTrigger value="outbound" className="flex items-center gap-1.5">
-            <Anchor className="w-3.5 h-3.5" /> From Terminus
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
+      {/* iOS Segmented Direction Toggle */}
+      <div className="p-0.5 rounded-[10px] bg-[#767680]/15 dark:bg-[#767680]/28 border border-black/[0.04] dark:border-white/[0.06] grid grid-cols-2">
+        <button
+          onClick={() => setDirection('inbound')}
+          className={cn(
+            'flex items-center justify-center gap-1.5 py-1.5 rounded-[8px] text-[13px] font-semibold transition-all duration-200 ios-btn',
+            direction === 'inbound'
+              ? 'ios-segmented-item-active'
+              : 'ios-segmented-item-inactive hover:text-foreground'
+          )}
+        >
+          <Navigation className="w-3.5 h-3.5" /> To Terminus
+        </button>
+        <button
+          onClick={() => setDirection('outbound')}
+          className={cn(
+            'flex items-center justify-center gap-1.5 py-1.5 rounded-[8px] text-[13px] font-semibold transition-all duration-200 ios-btn',
+            direction === 'outbound'
+              ? 'ios-segmented-item-active'
+              : 'ios-segmented-item-inactive hover:text-foreground'
+          )}
+        >
+          <Anchor className="w-3.5 h-3.5" /> From Terminus
+        </button>
+      </div>
+
+      {/* Always-available emergency SOS — no booking required. Compact card
+          pinned to the top of the passenger flow so it's reachable in one tap. */}
+      <div className="rounded-[14px] bg-white dark:bg-[#1C1C1E] border border-red-500/25 shadow-[0_1px_4px_rgba(0,0,0,0.03)] px-3 py-2">
+        <PassengerSosButton />
+      </div>
 
       <AnimatePresence mode="wait">
         <motion.div
@@ -142,19 +168,19 @@ export function PassengerView() {
         >
           {/* Date picker */}
           <div>
-            <div className="flex items-center gap-1.5 mb-2 text-xs uppercase tracking-wide text-muted-foreground">
+            <div className="flex items-center gap-1.5 px-1 mb-1.5 text-[12px] font-semibold uppercase tracking-wider text-[#8E8E93] dark:text-[#98989D]">
               <CalendarIcon className="w-3.5 h-3.5" />
               {direction === 'inbound' ? 'Travelling on which date?' : 'Arriving on which date?'}
             </div>
             <DatePicker value={selectedDate} onChange={setSelectedDate} />
-            <div className="mt-1.5 text-xs text-muted-foreground">
-              Selected: <span className="font-medium text-foreground">{fmtDateShort(selectedDate)}</span>
+            <div className="mt-1.5 px-1 text-xs text-[#8E8E93] dark:text-[#98989D]">
+              Selected: <span className="font-semibold text-foreground">{fmtDateShort(selectedDate)}</span>
             </div>
           </div>
 
           {/* Train selector */}
           <div>
-            <div className="flex items-center gap-1.5 mb-2 text-xs uppercase tracking-wide text-muted-foreground">
+            <div className="flex items-center gap-1.5 px-1 mb-1.5 text-[12px] font-semibold uppercase tracking-wider text-[#8E8E93] dark:text-[#98989D]">
               <TrainIcon className="w-3.5 h-3.5" />
               {direction === 'inbound' ? 'Catching which train?' : 'Arriving on which train?'}
             </div>
@@ -172,29 +198,44 @@ export function PassengerView() {
             </div>
           </div>
 
+          {/* Interactive Coastal Route Map */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between px-1 text-[12px] font-semibold uppercase tracking-wider text-[#8E8E93] dark:text-[#98989D]">
+              <span className="flex items-center gap-1.5"><MapPin className="w-3.5 h-3.5 text-[#007AFF]" /> Interactive Corridor Map</span>
+              <span className="text-[11px] font-normal normal-case text-[#8E8E93]">Tap stage to select</span>
+            </div>
+            <div className="rounded-[20px] overflow-hidden border border-black/[0.06] dark:border-white/[0.08] shadow-[0_2px_12px_rgba(0,0,0,0.03)] bg-white dark:bg-[#1C1C1E]">
+              <CoastalMap
+                selectedStageId={selectedStageId}
+                onSelectStage={(id) => setSelectedStageId(id)}
+                height="h-60"
+              />
+            </div>
+          </div>
+
           {/* Stage picker */}
           <div>
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-muted-foreground">
-                <MapPin className="w-3.5 h-3.5" /> {pointLabelCap} stage
+            <div className="flex items-center justify-between px-1 mb-1.5">
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wider text-[#8E8E93] dark:text-[#98989D]">
+                <MapPin className="w-3.5 h-3.5 text-[#FF9500]" /> {pointLabelCap} stage
               </div>
               {selectedStageId && (
                 <button
                   onClick={() => setSelectedStageId(null)}
-                  className="text-[11px] text-primary hover:underline"
+                  className="text-[12px] font-medium text-[#007AFF] hover:underline"
                 >
                   Show all stages
                 </button>
               )}
             </div>
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {stagesByArea.map(([area, stages]) => (
                 <div key={area}>
-                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground mb-1">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#8E8E93] dark:text-[#98989D] px-1 mb-1 uppercase tracking-wide">
                     {stages[0].coast === 'south' ? (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 text-[9px] uppercase">South Coast</span>
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#FF9500]/12 text-[#FF9500] text-[9px] font-bold">South Coast</span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] uppercase">North Coast</span>
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#34C759]/12 text-[#34C759] text-[9px] font-bold">North Coast</span>
                     )}
                     <span>{area}</span>
                   </div>
@@ -207,20 +248,20 @@ export function PassengerView() {
                           key={stage.id}
                           onClick={() => setSelectedStageId(active ? null : stage.id)}
                           className={cn(
-                            'text-left p-2 rounded-lg border text-xs transition-all',
+                            'text-left p-2.5 rounded-[14px] border text-xs transition-all duration-200 ios-btn',
                             active
-                              ? 'bg-primary text-primary-foreground border-primary shadow-sm'
-                              : 'bg-card hover:bg-accent border-border',
+                              ? 'bg-[#007AFF] text-white border-[#007AFF] shadow-[0_2px_10px_rgba(0,122,255,0.3)]'
+                              : 'bg-white dark:bg-[#1C1C1E] hover:bg-black/[0.02] dark:hover:bg-white/[0.02] border-black/[0.06] dark:border-white/[0.08] shadow-[0_1px_3px_rgba(0,0,0,0.02)]',
                           )}
                         >
-                          <div className="font-medium truncate">{stage.name}</div>
-                          <div className={cn('text-[10px] mt-0.5', active ? 'opacity-80' : 'text-muted-foreground')}>
+                          <div className="font-semibold truncate">{stage.name}</div>
+                          <div className={cn('text-[11px] mt-0.5 font-medium', active ? 'text-white/80' : 'text-[#8E8E93]')}>
                             ~{stage.travelMin}m · KSh {settings.baseFareStage}
                           </div>
                           {waitingPassengers > 0 && (
                             <div className={cn(
-                              'text-[10px] mt-0.5 inline-flex items-center gap-0.5',
-                              active ? 'opacity-80' : 'text-amber-700',
+                              'text-[10px] mt-1 inline-flex items-center gap-1 font-semibold',
+                              active ? 'text-white/90' : 'text-[#FF9500]',
                             )}>
                               <Users className="w-2.5 h-2.5" /> {waitingPassengers} waiting
                             </div>
@@ -235,40 +276,38 @@ export function PassengerView() {
           </div>
 
           {/* Pickup options: stage vs off-stage + charter toggle */}
-          <Card className="border-primary/30 bg-primary/5">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm flex items-center gap-1.5">
-                <Car className="w-4 h-4" /> {pointLabelCap} options
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3 pt-0">
-              {/* Pickup kind toggle */}
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-secondary/60">
+          <div className="rounded-[20px] bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] shadow-[0_2px_12px_rgba(0,0,0,0.03)] p-4 space-y-3.5">
+            <div className="text-[14px] font-bold flex items-center gap-2 text-foreground">
+              <Car className="w-4 h-4 text-[#007AFF]" /> {pointLabelCap} options
+            </div>
+            <div className="space-y-3">
+              {/* iOS Segmented Pickup kind toggle */}
+              <div className="grid grid-cols-2 p-0.5 rounded-[10px] bg-[#767680]/15 dark:bg-[#767680]/28 border border-black/[0.04] dark:border-white/[0.06]">
                 <button
                   onClick={() => setPickupKind('stage')}
                   disabled={bookingKind === 'charter'}
                   className={cn(
-                    'flex items-center justify-center gap-1 py-1.5 rounded-md text-xs font-medium transition-all',
+                    'flex items-center justify-center gap-1.5 py-1.5 rounded-[8px] text-[13px] font-semibold transition-all duration-200 ios-btn',
                     pickupKind === 'stage'
-                      ? 'bg-background shadow-sm text-foreground'
-                      : 'text-muted-foreground',
+                      ? 'ios-segmented-item-active'
+                      : 'ios-segmented-item-inactive hover:text-foreground',
                     bookingKind === 'charter' && 'opacity-40 cursor-not-allowed',
                   )}
                 >
-                  <MapPin className="w-3 h-3" /> At stage
+                  <MapPin className="w-3.5 h-3.5" /> At stage
                 </button>
                 <button
                   onClick={() => setPickupKind('off-stage')}
                   disabled={bookingKind === 'charter'}
                   className={cn(
-                    'flex items-center justify-center gap-1 py-1.5 rounded-md text-xs font-medium transition-all',
+                    'flex items-center justify-center gap-1.5 py-1.5 rounded-[8px] text-[13px] font-semibold transition-all duration-200 ios-btn',
                     pickupKind === 'off-stage'
-                      ? 'bg-background shadow-sm text-foreground'
-                      : 'text-muted-foreground',
+                      ? 'ios-segmented-item-active'
+                      : 'ios-segmented-item-inactive hover:text-foreground',
                     bookingKind === 'charter' && 'opacity-40 cursor-not-allowed',
                   )}
                 >
-                  <Ruler className="w-3 h-3" /> Off-stage
+                  <Ruler className="w-3.5 h-3.5" /> Off-stage
                 </button>
               </div>
 
@@ -358,15 +397,15 @@ export function PassengerView() {
                     </>
                   )}
                 </div>
-                <div className="flex items-center justify-between pt-1.5 border-t">
-                  <span className="text-sm font-medium">
+                <div className="flex items-center justify-between pt-2 border-t border-black/[0.06] dark:border-white/[0.08]">
+                  <span className="text-sm font-semibold">
                     Total {bookingKind === 'pooled' && seatsRequested > 1 && `(${seatsRequested} seats)`}
                   </span>
-                  <span className="text-lg font-bold tabular-nums text-primary">KSh {pooledTotal.toLocaleString()}</span>
+                  <span className="text-lg font-bold tabular-nums text-[#007AFF]">KSh {pooledTotal.toLocaleString()}</span>
                 </div>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </div>
 
           {/* Seat count selector (pooled only — charter books whole vehicle) */}
           {bookingKind === 'pooled' && (
@@ -409,8 +448,9 @@ export function PassengerView() {
             )}
 
             {availableCabs.map(cab => {
-              const stage = STAGES.find(s => s.id === cab.stageId)!;
-              const train = TRAINS.find(t => t.id === cab.trainId)!;
+              const stage = stages.find(s => s.id === cab.stageId);
+              const train = trains.find(t => t.id === cab.trainId);
+              if (!stage || !train) return null;
               const timing = computeTripTiming(cab, stage, train, settings, false, undefined, selectedDate);
               const fare = nudgeFare(cab, timing, settings);
               const full = cab.bookedSeats >= cab.capacity;
@@ -464,8 +504,8 @@ export function PassengerView() {
           {myBookings.map(b => {
             const cab = cabs.find(c => c.id === b.cabId);
             if (!cab) return null;
-            const stage = STAGES.find(s => s.id === b.stageId);
-            const train = TRAINS.find(t => t.id === cab.trainId);
+            const stage = b.stageId ? stages.find(s => s.id === b.stageId) : null;
+            const train = cab ? trains.find(t => t.id === cab.trainId) : null;
             const needsPayment = b.status === 'awaiting_payment' || b.status === 'payment_failed';
             const isPaid = b.status === 'payment_confirmed' || b.status === 'confirmed' || b.status === 'completed';
             return (
@@ -549,73 +589,72 @@ function CabCard({ cab, stage, train, fare, timing, full, bookingKind, seatsRequ
 }) {
   const pooledTotal = fare * seatsRequested;
   return (
-    <Card className="overflow-hidden">
-      <CardContent className="p-3 space-y-2.5">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-semibold text-sm">{stage.name}</span>
-              <StatusBadge status={cab.status} />
-              {timing.shouldNudge && bookingKind === 'pooled' && (
-                <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900">
-                  <Sparkles className="w-2.5 h-2.5" /> -10% fare
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
-              <span>{cab.driverName}</span>
-              <Stars rating={cab.driverRating} />
-              <span className="text-muted-foreground/50">•</span>
-              <span className="font-mono">{cab.plateNumber}</span>
-            </div>
-            <div className="flex items-center gap-1 text-[11px] text-muted-foreground mt-0.5">
-              <MapPin className="w-3 h-3" /> {stage.area} · {stage.coast === 'south' ? 'South Coast' : 'North Coast'}
-            </div>
-          </div>
-          <div className="text-right shrink-0">
-            <div className="text-[10px] uppercase tracking-wide text-muted-foreground">
-              {bookingKind === 'charter'
-                ? 'Charter'
-                : seatsRequested > 1
-                  ? `${seatsRequested} seats`
-                  : 'Fare'}
-            </div>
-            <div className="font-bold text-primary tabular-nums">
-              KSh {bookingKind === 'charter'
-                ? Math.round(cab.baseFare * cab.capacity * 1.3).toLocaleString()
-                : pooledTotal.toLocaleString()}
-            </div>
-            {bookingKind === 'pooled' && seatsRequested === 1 && fare < cab.baseFare && (
-              <div className="text-[10px] line-through text-muted-foreground">KSh {cab.baseFare}</div>
-            )}
-            {bookingKind === 'pooled' && seatsRequested > 1 && (
-              <div className="text-[10px] text-muted-foreground">KSh {fare}/seat</div>
-            )}
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs">
-            <div className="flex items-center gap-1 text-muted-foreground">
-              <Car className="w-3.5 h-3.5" />
-              <span className="font-medium text-foreground">{cab.cabType}</span>
-            </div>
-            {cab.direction === 'inbound' && <LeaveCountdownBadge timing={timing} />}
-            {cab.direction === 'outbound' && (
-              <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                <Clock className="w-3 h-3" /> Arrives {train.time}
+    <div className="rounded-[20px] bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] shadow-[0_2px_12px_rgba(0,0,0,0.03)] p-3.5 space-y-3 transition-all">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="font-bold text-sm tracking-tight">{stage.name}</span>
+            <StatusBadge status={cab.status} />
+            {timing.shouldNudge && bookingKind === 'pooled' && (
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#FF9500]/12 text-[#FF9500]">
+                <Sparkles className="w-2.5 h-2.5" /> -10% fare
               </span>
             )}
           </div>
-          <SeatMeter booked={cab.bookedSeats} capacity={cab.capacity} charterLocked={cab.charterLocked} />
+          <div className="flex items-center gap-2 text-xs text-[#8E8E93] dark:text-[#98989D] mt-1 font-medium">
+            <span className="text-foreground">{cab.driverName}</span>
+            <Stars rating={cab.driverRating} />
+            <span className="opacity-40">•</span>
+            <span className="font-mono text-[11px]">{cab.plateNumber}</span>
+          </div>
+          <div className="flex items-center gap-1 text-[11px] text-[#8E8E93] dark:text-[#98989D] mt-0.5">
+            <MapPin className="w-3 h-3 text-[#FF9500]" /> {stage.area} · {stage.coast === 'south' ? 'South Coast' : 'North Coast'}
+          </div>
         </div>
+        <div className="text-right shrink-0">
+          <div className="text-[10px] uppercase tracking-wider font-semibold text-[#8E8E93] dark:text-[#98989D]">
+            {bookingKind === 'charter'
+              ? 'Charter'
+              : seatsRequested > 1
+                ? `${seatsRequested} seats`
+                : 'Fare'}
+          </div>
+          <div className="text-lg font-bold text-[#007AFF] tabular-nums tracking-tight">
+            KSh {bookingKind === 'charter'
+              ? Math.round(cab.baseFare * cab.capacity * 1.3).toLocaleString()
+              : pooledTotal.toLocaleString()}
+          </div>
+          {bookingKind === 'pooled' && seatsRequested === 1 && fare < cab.baseFare && (
+            <div className="text-[11px] line-through text-[#8E8E93]">KSh {cab.baseFare}</div>
+          )}
+          {bookingKind === 'pooled' && seatsRequested > 1 && (
+            <div className="text-[10px] text-[#8E8E93]">KSh {fare}/seat</div>
+          )}
+        </div>
+      </div>
 
-        <Button
-          className="w-full h-9"
-          size="sm"
-          disabled={full || cab.status !== 'filling'}
-          onClick={onBook}
-        >
+      <div className="flex items-center justify-between gap-3 pt-1 border-t border-black/[0.04] dark:border-white/[0.06]">
+        <div className="flex items-center gap-2 text-xs">
+          <div className="flex items-center gap-1.5 text-[#8E8E93]">
+            <Car className="w-3.5 h-3.5 text-[#007AFF]" />
+            <span className="font-semibold text-foreground">{cab.cabType}</span>
+          </div>
+          {cab.direction === 'inbound' && <LeaveCountdownBadge timing={timing} />}
+          {cab.direction === 'outbound' && (
+            <span className="inline-flex items-center gap-1 text-[11px] text-[#8E8E93] font-medium">
+              <Clock className="w-3 h-3" /> Arrives {train.time}
+            </span>
+          )}
+        </div>
+        <SeatMeter booked={cab.bookedSeats} capacity={cab.capacity} charterLocked={cab.charterLocked} />
+      </div>
+
+      <Button
+        className="w-full h-10 rounded-[12px] font-semibold bg-[#007AFF] hover:bg-[#007AFF]/90 active:scale-[0.98] text-white transition-all shadow-[0_2px_8px_rgba(0,122,255,0.25)]"
+        size="sm"
+        disabled={full || cab.status !== 'filling'}
+        onClick={onBook}
+      >
           {full
             ? cab.bookedSeats > 0 && bookingKind === 'charter'
               ? 'Has pooled passengers'
@@ -626,7 +665,6 @@ function CabCard({ cab, stage, train, fare, timing, full, bookingKind, seatsRequ
                 ? `Reserve ${seatsRequested} seats · KSh ${pooledTotal.toLocaleString()}`
                 : 'Reserve seat'}
         </Button>
-      </CardContent>
-    </Card>
+    </div>
   );
 }

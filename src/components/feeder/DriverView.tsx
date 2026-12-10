@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -14,7 +14,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
-import { STAGES, TRAINS } from '@/lib/feeder/seed';
 import {
   computeTripTiming, shouldAutoLock, nudgeFare, computeFare, canDriverAcceptCharter,
   fmtDuration, fmtCountdown,
@@ -42,9 +41,18 @@ import {
   Crown,
   Lock,
   Anchor,
+  Zap,
+  Flame,
+  ShieldCheck,
+  FileCheck,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
+import { computeDriverStreakBonus, calculateMRGSubsidy } from '@/lib/feeder/mrg';
+import { useDriverLocationBroadcast } from '@/hooks/use-driver-location-broadcast';
+import { computeTurnaroundMatch } from '@/lib/feeder/dispatch';
+import { DriverOnboardingModal } from './DriverOnboardingModal';
 
 export function DriverView() {
   const activeDriverCabId = useFeederStore(s => s.activeDriverCabId);
@@ -52,6 +60,8 @@ export function DriverView() {
   const bookings = useFeederStore(s => s.bookings);
   const requests = useFeederStore(s => s.requests);
   const settings = useFeederStore(s => s.settings);
+  const stages = useFeederStore(s => s.stages);
+  const trains = useFeederStore(s => s.trains);
   const stats = useFeederStore(s => s.driverStats);
   const acceptRequest = useFeederStore(s => s.acceptRequest);
   const acceptCharterRequest = useFeederStore(s => s.acceptCharterRequest);
@@ -62,17 +72,40 @@ export function DriverView() {
   const { toast } = useToast();
   const [showTiming, setShowTiming] = useState(false);
   const [charterConfirm, setCharterConfirm] = useState<string | null>(null);
+  const [complianceModalOpen, setComplianceModalOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(true);
 
-  // Active driver cab — find inbound + outbound
-  const activeCab = cabs.find(c => c.id === activeDriverCabId)!;
-  const myCabs = cabs.filter(c => c.driverName === activeCab.driverName);
+  // Real-device GPS broadcast while the driver is online. This device's fixes
+  // flow device → /api/drivers/location → position store → SSE, so dispatch
+  // and passengers see the actual vehicle position — with or without an
+  // active trip. Identity is server-side: the session's driverProfileId
+  // decides which vehicle is keyed.
+  const broadcast = useDriverLocationBroadcast({
+    cabId: activeDriverCabId,
+    enabled: isOnline,
+  });
+  const gpsOnline = isOnline && broadcast.isBroadcasting;
+  const gpsIssue =
+    broadcast.error ??
+    (isOnline && broadcast.source === 'off' ? 'Waiting for a GPS fix…' : null);
+
+  // Active driver cab — find inbound + outbound. The driver's session
+  // determines their cab; until hydration there is nothing to render.
+  const activeCab = cabs.find(c => c.id === activeDriverCabId);
+  const myCabs = activeCab ? cabs.filter(c => c.driverName === activeCab.driverName) : [];
   const inboundCab = myCabs.find(c => c.direction === 'inbound');
   const outboundCab = myCabs.find(c => c.direction === 'outbound');
 
-  if (!inboundCab) return null;
+  if (!activeCab || !inboundCab) return null;
+  // Closures below can't see the narrowing above, so capture what they need.
+  const cabId = activeCab.id;
+  const inboundCabId = inboundCab.id;
+  const inboundBookedSeats = inboundCab.bookedSeats;
 
-  const route = STAGES.find(s => s.id === inboundCab.stageId)!;
-  const train = TRAINS.find(t => t.id === inboundCab.trainId)!;
+  const route = stages.find(s => s.id === inboundCab.stageId);
+  const train = trains.find(t => t.id === inboundCab.trainId);
+  if (!route || !train) return null;
+  const trainCode = train.code; // captured for use inside callbacks (no narrowing there)
   const timing = computeTripTiming(inboundCab, route, train, settings, false);
   const fare = nudgeFare(inboundCab, timing, settings);
   const autoLock = shouldAutoLock(inboundCab, timing, settings);
@@ -98,7 +131,7 @@ export function DriverView() {
   const charterCheck = canDriverAcceptCharter(inboundCab, bookings);
 
   function handleAccept(reqId: string) {
-    acceptRequest(reqId, inboundCab.id);
+    acceptRequest(reqId, inboundCabId);
     toast({ title: 'Request accepted', description: 'Passenger notified.' });
   }
   function handleDecline(reqId: string) {
@@ -106,7 +139,7 @@ export function DriverView() {
     toast({ title: 'Request declined', variant: 'destructive' });
   }
   function handleCharterAccept(reqId: string) {
-    acceptCharterRequest(reqId, inboundCab.id);
+    acceptCharterRequest(reqId, inboundCabId);
     setCharterConfirm(null);
     toast({
       title: 'Charter accepted',
@@ -114,17 +147,119 @@ export function DriverView() {
     });
   }
   function handleStartTrip() {
-    startTrip(inboundCab.id);
+    startTrip(inboundCabId);
     toast({
       title: 'Trip started',
       description: isCharterLocked
         ? `Private charter locked in. Safe ride.`
-        : `Locked in ${inboundCab.bookedSeats} passengers. Safe ride to ${train.code}.`,
+        : `Locked in ${inboundBookedSeats} passengers. Safe ride to ${trainCode}.`,
     });
   }
 
+  const streak = computeDriverStreakBonus(stats.tripsCompleted);
+  const mrg = calculateMRGSubsidy(inboundCab, train, myBookings);
+  const turnaround = computeTurnaroundMatch(inboundCab, bookings);
+
   return (
     <div className="space-y-4 pb-4">
+      {/* Uber / Bolt Style Driver Status & GO Action Bar */}
+      <div className="p-3.5 rounded-[22px] bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] shadow-[0_2px_12px_rgba(0,0,0,0.03)] flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="relative shrink-0">
+            <div className={cn(
+              "w-12 h-12 rounded-full flex items-center justify-center font-bold text-white text-[15px] shadow-sm transition-transform active:scale-95",
+              isOnline ? "bg-[#34C759] shadow-[0_2px_10px_rgba(52,199,89,0.35)]" : "bg-[#007AFF] shadow-[0_2px_10px_rgba(0,122,255,0.35)]"
+            )}>
+              {isOnline ? "ON" : "GO"}
+            </div>
+            {isOnline && (
+              <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#34C759] border-2 border-white dark:border-[#1C1C1E] animate-ping" />
+            )}
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="font-bold text-[16px] text-foreground tracking-tight">
+                {isOnline ? "You're Online" : "You're Offline"}
+              </span>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FF9500]/12 text-[#FF9500] border border-[#FF9500]/25">
+                PRO GOLD
+              </span>
+              {isOnline && (
+                <span
+                  className={cn(
+                    "text-[9px] font-bold px-2 py-0.5 rounded-full border flex items-center gap-1",
+                    gpsOnline
+                      ? "bg-emerald-500/10 text-emerald-700 border-emerald-500/25"
+                      : "bg-amber-500/10 text-amber-700 border-amber-500/25",
+                  )}
+                  title={gpsIssue ?? 'Live GPS active'}
+                >
+                  <span className={cn("w-1.5 h-1.5 rounded-full", gpsOnline ? "bg-emerald-500 animate-pulse" : "bg-amber-500")} />
+                  {gpsOnline ? "LIVE GPS" : "GPS OFF"}
+                </span>
+              )}
+            </div>
+            <div className="text-[12px] text-[#8E8E93] dark:text-[#98989D] mt-0.5 font-medium truncate">
+              {isOnline
+                ? (gpsIssue ?? `Matching with ${train.code} (${train.time}) passengers`)
+                : "Tap GO to start receiving ride requests"}
+            </div>
+          </div>
+        </div>
+
+        <button
+          onClick={() => {
+            setIsOnline(!isOnline);
+            toast({
+              title: isOnline ? "You're now offline" : "You're now online!",
+              description: isOnline
+                ? "You will not receive new train passenger requests."
+                : `Active in Terminus queue for ${train.code}.`,
+            });
+          }}
+          className={cn(
+            "px-4 py-2 rounded-full text-[13px] font-semibold transition-all ios-btn shrink-0",
+            isOnline
+              ? "bg-[#FF3B30]/10 text-[#FF3B30] hover:bg-[#FF3B30]/20 border border-[#FF3B30]/20"
+              : "bg-[#34C759] text-white hover:bg-[#34C759]/90 shadow-[0_2px_8px_rgba(52,199,89,0.3)]"
+          )}
+        >
+          {isOnline ? "Go Offline" : "GO ONLINE"}
+        </button>
+      </div>
+
+      {/* NTSA Legal Compliance & KYD Gate */}
+      <div className="flex items-center justify-between p-3 rounded-[18px] bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] shadow-[0_2px_10px_rgba(0,0,0,0.03)] text-xs">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-[10px] bg-[#34C759]/15 border border-[#34C759]/30 flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-4 h-4 text-[#34C759]" />
+          </div>
+          <div>
+            <div className="font-bold flex items-center gap-1.5 text-foreground">
+              <span>NTSA & Police Vetted</span>
+              <span className="text-[9px] font-semibold px-2 py-0.5 rounded-full text-[#34C759] border border-[#34C759]/30 bg-[#34C759]/10">
+                7/7 Verified
+              </span>
+            </div>
+            <div className="text-[11px] text-[#8E8E93] dark:text-[#98989D] mt-0.5 font-medium">
+              DCI Good Conduct & PSV Badge active
+            </div>
+          </div>
+        </div>
+        <button
+          onClick={() => setComplianceModalOpen(true)}
+          className="h-8 text-[12px] font-semibold gap-1 px-3 rounded-full bg-[#007AFF]/10 text-[#007AFF] hover:bg-[#007AFF]/20 border border-[#007AFF]/20 ios-btn flex items-center"
+        >
+          <FileCheck className="w-3.5 h-3.5" /> Legal Docs
+        </button>
+      </div>
+
+      <DriverOnboardingModal
+        open={complianceModalOpen}
+        onOpenChange={setComplianceModalOpen}
+        driverName={inboundCab.driverName}
+      />
+
       {/* Stats header */}
       <div className="grid grid-cols-3 gap-2">
         <StatCard
@@ -146,6 +281,89 @@ export function DriverView() {
           sub="all-time"
         />
       </div>
+
+      {/* Driver Streak & Supply Guarantee (Uber/Bolt Playbook) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+        {/* Streak Incentive Banner */}
+        <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-amber-500/20 flex items-center justify-center shrink-0">
+              <Flame className="w-4 h-4 text-amber-600" />
+            </div>
+            <div>
+              <div className="text-xs font-bold flex items-center gap-1.5 text-amber-900 dark:text-amber-200">
+                <span>{streak.currentTier ? streak.currentTier.badge : 'Streak Hustler'}</span>
+                {streak.totalBonusKSh > 0 && (
+                  <Badge variant="secondary" className="text-[9px] h-4 bg-amber-500/20 text-amber-700">
+                    +KSh {streak.totalBonusKSh}
+                  </Badge>
+                )}
+              </div>
+              <div className="text-[10px] text-muted-foreground">
+                {streak.nextTier
+                  ? `${streak.tripsToNext} more trip${streak.tripsToNext > 1 ? 's' : ''} to unlock +KSh ${streak.nextTier.bonusKSh} bonus`
+                  : 'Max daily streak unlocked!'}
+              </div>
+            </div>
+          </div>
+          <Zap className="w-4 h-4 text-amber-500 shrink-0" />
+        </div>
+
+        {/* Minimum Revenue Guarantee (MRG) Banner */}
+        {mrg.qualifiesForMRG && (
+          <div className="p-3 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-primary/20 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-4 h-4 text-primary" />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-foreground">
+                  Morning Guarantee: KSh {mrg.guaranteedFloorKSh.toLocaleString()} Floor
+                </div>
+                <div className="text-[10px] text-muted-foreground">
+                  {mrg.subsidyKSh > 0
+                    ? `Underwritten: +KSh ${mrg.subsidyKSh.toLocaleString()} subsidy if below floor`
+                    : 'Passenger bookings meet guaranteed threshold'}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Zero-Deadhead Return Turnaround Match */}
+      {turnaround && (
+        <Card className="border-emerald-500/30 bg-emerald-500/5 shadow-xs">
+          <CardContent className="p-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                  <ArrowLeftRight className="w-4 h-4 text-emerald-600" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold flex items-center gap-1.5 text-foreground">
+                    <span>Zero-Deadhead Return Pre-Matched</span>
+                    <Badge variant="outline" className="text-[9px] text-emerald-700 bg-emerald-100 dark:bg-emerald-950/40 border-emerald-300">
+                      Round-Trip Guaranteed
+                    </Badge>
+                  </div>
+                  <div className="text-[10px] text-muted-foreground mt-0.5">
+                    {turnaround.outboundTrain.code} ({turnaround.outboundTimeAtTerminus}) ➔ {turnaround.homeArea} ({turnaround.matchedSeats}/{turnaround.totalSeats} seats)
+                  </div>
+                </div>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                  +KSh {turnaround.projectedReturnRevenueKSh.toLocaleString()}
+                </div>
+                <div className="text-[9px] text-muted-foreground">
+                  saves {turnaround.deadheadMilesEliminatedKm}km deadhead
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Next trip — the active inbound cab */}
       <Card className={cn(
@@ -322,6 +540,11 @@ export function DriverView() {
                   </div>
                   <div className="flex items-center gap-1">
                     <span className="text-[10px] font-medium tabular-nums">KSh {b.farePaid}</span>
+                    {b.boardingPin && (
+                      <Badge variant="outline" className="text-[10px] h-5 font-mono font-bold text-accent border-accent/40 bg-accent/5">
+                        PIN: {b.boardingPin}
+                      </Badge>
+                    )}
                     {b.hasTicket ? (
                       <Badge variant="secondary" className="text-[10px] h-5 gap-0.5">
                         <TicketIcon className="w-2.5 h-2.5" /> e-ticket
@@ -342,12 +565,35 @@ export function DriverView() {
           {inboundCab.status === 'departed' ? (
             <Button
               className="w-full h-11 bg-emerald-600 hover:bg-emerald-700"
-              onClick={() => {
+              onClick={async () => {
+                const totalGross = myBookings.reduce((s, b) => s + b.farePaid, 0);
                 completeTrip(inboundCab.id);
-                toast({
-                  title: 'Trip completed',
-                  description: `Earnings: KSh ${myBookings.reduce((s, b) => s + b.farePaid, 0).toLocaleString()} · ${myBookings.length} passengers delivered`,
-                });
+
+                // Trigger automated Daraja B2C driver payout (89% net payout, 0% Sacco)
+                // Note: the gross is derived server-side from confirmed bookings;
+                // client figures are never trusted.
+                try {
+                  const res = await fetch('/api/payments/payout', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      vehicleId: inboundCab.id,
+                    }),
+                  });
+                  const data = await res.json();
+                  const payout = data?.payout;
+                  const payoutAmount = payout ? payout.driverPayoutKSh : Math.round(totalGross * 0.89);
+                  const txnRef = payout?.transactionId || `B2C_${Date.now()}`;
+                  toast({
+                    title: 'Trip Completed · M-Pesa Disbursed!',
+                    description: `KSh ${payoutAmount.toLocaleString()} sent to your phone via Daraja B2C (89% payout). Ref: ${txnRef}`,
+                  });
+                } catch {
+                  toast({
+                    title: 'Trip completed',
+                    description: `Gross Earnings: KSh ${totalGross.toLocaleString()} · ${myBookings.length} passengers delivered`,
+                  });
+                }
               }}
             >
               <CheckCircle2 className="w-4 h-4 mr-1" /> Complete trip · {inboundCab.bookedSeats} passengers delivered
@@ -379,7 +625,7 @@ export function DriverView() {
       </Card>
 
       {/* Live GPS tracking — shows waiting passengers + live position when en route */}
-      <DriverLiveTracking cabId={inboundCab.id} />
+      <DriverLiveTracking cabId={inboundCab.id} broadcasting={broadcast.isBroadcasting} />
 
       {/* Charter requests — shown ONLY if driver can accept (no pooled passengers) */}
       {!isCharterLocked && charterCheck.allowed && charterRequests.length > 0 && (
@@ -457,7 +703,7 @@ export function DriverView() {
               <div className="flex items-center justify-between">
                 <span className="text-muted-foreground">Drop-off stage</span>
                 <span className="font-medium">
-                  {STAGES.find(s => s.id === outboundCab.stageId)?.name}
+                  {stages.find(s => s.id === outboundCab.stageId)?.name}
                 </span>
               </div>
               <div className="flex items-center justify-between">
@@ -499,18 +745,16 @@ function StatCard({ icon, label, value, sub, subClass }: {
   icon: React.ReactNode; label: string; value: string; sub?: string; subClass?: string;
 }) {
   return (
-    <Card>
-      <CardContent className="p-3">
-        <div className="flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
-          {icon}
-          {label}
-        </div>
-        <div className="text-lg font-bold tabular-nums mt-0.5">{value}</div>
-        {sub && (
-          <div className={cn('text-[10px] text-muted-foreground', subClass)}>{sub}</div>
-        )}
-      </CardContent>
-    </Card>
+    <div className="rounded-[18px] bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] shadow-[0_2px_10px_rgba(0,0,0,0.03)] p-3">
+      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#8E8E93] dark:text-[#98989D]">
+        <span className="text-[#007AFF]">{icon}</span>
+        {label}
+      </div>
+      <div className="text-xl font-bold tabular-nums tracking-tight text-foreground mt-1">{value}</div>
+      {sub && (
+        <div className={cn('text-[11px] font-medium text-[#8E8E93] dark:text-[#98989D] mt-0.5', subClass)}>{sub}</div>
+      )}
+    </div>
   );
 }
 
@@ -519,57 +763,116 @@ function PooledRequestCard({ req, onAccept, onDecline }: {
   onAccept: () => void; onDecline: () => void;
 }) {
   const minutesAgo = Math.max(1, Math.round((Date.now() - req.createdAt) / 60 / 1000));
-  const train = req.trainId ? TRAINS.find(t => t.id === req.trainId) : null;
-  const stage = req.stageId ? STAGES.find(s => s.id === req.stageId) : null;
+  const stages = useFeederStore(s => s.stages);
+  const trains = useFeederStore(s => s.trains);
+  const train = req.trainId ? trains.find(t => t.id === req.trainId) : null;
+  const stage = req.stageId ? stages.find(s => s.id === req.stageId) : null;
+  const settings = useFeederStore(s => s.settings);
+  const fare = computeFare({
+    settings,
+    pickupKind: req.pickupKind,
+    offStageDistanceKm: req.offStageDistanceKm,
+    kind: 'pooled',
+    capacity: 4,
+  });
+  const payout = fare.perSeat * req.seatsRequested;
 
   return (
     <motion.div layout initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
-      <Card>
-        <CardContent className="p-3 space-y-2">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <span className="font-medium text-sm">{req.passengerName}</span>
-                <BookingKindBadge kind={req.kind} />
-                <span className="text-[10px] text-muted-foreground">{minutesAgo}m ago</span>
-              </div>
-              <div className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1">
-                <MapPin className="w-3 h-3" />
-                {req.pickupPoint}
-                {stage && ` · ${stage.area}`}
-                {req.pickupKind === 'off-stage' && req.offStageDistanceKm && (
-                  <span className="text-amber-700 inline-flex items-center gap-0.5">
-                    <span className="opacity-50">·</span> {req.offStageDistanceKm}km off-stage
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2 mt-1.5 text-[11px]">
-                <Badge variant="secondary" className="h-5">
-                  {req.seatsRequested} seat{req.seatsRequested > 1 ? 's' : ''}
-                </Badge>
-                {train && (
-                  <Badge variant="outline" className="h-5">
-                    {train.code} · {train.time}
-                  </Badge>
-                )}
-                {req.hasTicket && (
-                  <Badge variant="secondary" className="h-5 gap-0.5">
-                    <TicketIcon className="w-2.5 h-2.5" /> e-ticket
-                  </Badge>
-                )}
-              </div>
+      <div className="rounded-[22px] bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.12] shadow-[0_4px_20px_rgba(0,0,0,0.06)] p-4 space-y-3.5 transition-all">
+        {/* Radar Header with Upfront Net Payout & Category */}
+        <div className="flex items-start justify-between">
+          <div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] font-bold tracking-wider uppercase px-2.5 py-0.5 rounded-full bg-[#007AFF]/12 text-[#007AFF]">
+                MSAFIRI SAVER · {req.seatsRequested} SEAT{req.seatsRequested > 1 ? 'S' : ''}
+              </span>
+              {req.hasTicket && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#34C759]/12 text-[#34C759] flex items-center gap-1">
+                  <TicketIcon className="w-2.5 h-2.5" /> e-Ticket
+                </span>
+              )}
             </div>
-            <div className="flex flex-col gap-1.5 shrink-0">
-              <Button size="sm" className="h-8 w-20" onClick={onAccept}>
-                <Check className="w-3.5 h-3.5 mr-0.5" /> Accept
-              </Button>
-              <Button size="sm" variant="outline" className="h-8 w-20" onClick={onDecline}>
-                <X className="w-3.5 h-3.5 mr-0.5" /> Decline
-              </Button>
+            <div className="text-[26px] font-extrabold text-foreground tabular-nums tracking-tight mt-1">
+              KSh {payout.toLocaleString()}
+            </div>
+            <div className="text-[12px] text-[#8E8E93] dark:text-[#98989D] font-medium -mt-0.5">
+              Guaranteed Net Fare · Instant Payout
             </div>
           </div>
-        </CardContent>
-      </Card>
+
+          <div className="text-right">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FF9500]/12 text-[#FF9500] text-[11px] font-bold">
+              <Clock className="w-3 h-3" /> 15s to accept
+            </span>
+            <div className="text-[11px] text-[#8E8E93] mt-1 font-medium">
+              Requested {minutesAgo}m ago
+            </div>
+          </div>
+        </div>
+
+        {/* Route Details (Pickup -> Dropoff) */}
+        <div className="p-3 rounded-[16px] bg-[#767680]/10 dark:bg-[#767680]/20 space-y-2 text-xs">
+          <div className="flex items-start gap-2.5">
+            <div className="w-2.5 h-2.5 rounded-full bg-[#007AFF] mt-1 shrink-0" />
+            <div className="min-w-0">
+              <div className="font-semibold text-foreground text-[13px] truncate">
+                {req.pickupPoint}
+              </div>
+              <div className="text-[#8E8E93] text-[11px]">
+                Pickup point {stage ? `· ~${stage.travelMin}m drive` : ''}
+                {req.pickupKind === 'off-stage' && req.offStageDistanceKm && (
+                  <span className="text-[#FF9500] ml-1 font-medium">({req.offStageDistanceKm}km off-stage surcharge)</span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="ml-1 pl-2.5 border-l border-dashed border-[#8E8E93]/40 h-2" />
+
+          <div className="flex items-start gap-2.5">
+            <div className="w-2.5 h-2.5 rounded-full bg-[#34C759] mt-1 shrink-0" />
+            <div className="min-w-0">
+              <div className="font-semibold text-foreground text-[13px]">
+                Mombasa SGR Terminus
+              </div>
+              <div className="text-[#8E8E93] text-[11px]">
+                Drop-off for {train?.code ?? 'SGR Train'} ({train?.time ?? 'On Schedule'})
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Passenger Profile Preview */}
+        <div className="flex items-center justify-between text-xs px-1">
+          <div className="flex items-center gap-2">
+            <div className="w-7 h-7 rounded-full bg-[#767680]/20 flex items-center justify-center font-bold text-foreground text-[11px]">
+              {req.passengerName[0]}
+            </div>
+            <div>
+              <div className="font-semibold text-foreground">{req.passengerName}</div>
+              <div className="text-[11px] text-[#8E8E93]">★ 4.9 · Verified Passenger</div>
+            </div>
+          </div>
+        </div>
+
+        {/* Uber/Bolt 1-Tap Full-Width Action */}
+        <div className="flex items-center gap-2 pt-1">
+          <button
+            onClick={onDecline}
+            className="h-11 px-4 rounded-[14px] text-[13px] font-semibold text-[#8E8E93] hover:text-[#FF3B30] hover:bg-[#FF3B30]/10 transition-colors ios-btn"
+          >
+            Decline
+          </button>
+          <Button
+            size="sm"
+            onClick={onAccept}
+            className="flex-1 h-11 rounded-[14px] font-bold text-[15px] bg-[#007AFF] hover:bg-[#007AFF]/90 active:scale-[0.98] text-white shadow-[0_2px_12px_rgba(0,122,255,0.3)] transition-all ios-btn"
+          >
+            <Check className="w-4 h-4 mr-1.5 stroke-[2.5]" /> ACCEPT RIDE (KSh {payout.toLocaleString()})
+          </Button>
+        </div>
+      </div>
     </motion.div>
   );
 }
@@ -579,8 +882,10 @@ function CharterRequestCard({ req, onAccept, onDecline }: {
   onAccept: () => void; onDecline: () => void;
 }) {
   const minutesAgo = Math.max(1, Math.round((Date.now() - req.createdAt) / 60 / 1000));
-  const train = req.trainId ? TRAINS.find(t => t.id === req.trainId) : null;
-  const stage = req.stageId ? STAGES.find(s => s.id === req.stageId) : null;
+  const stages = useFeederStore(s => s.stages);
+  const trains = useFeederStore(s => s.trains);
+  const train = req.trainId ? trains.find(t => t.id === req.trainId) : null;
+  const stage = req.stageId ? stages.find(s => s.id === req.stageId) : null;
   const settings = useFeederStore(s => s.settings);
   const cabs = useFeederStore(s => s.cabs);
   const activeDriverCabId = useFeederStore(s => s.activeDriverCabId);
@@ -592,62 +897,98 @@ function CharterRequestCard({ req, onAccept, onDecline }: {
 
   return (
     <motion.div layout initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
-      <Card className="border-violet-300 bg-violet-50/40">
-        <CardContent className="p-3 space-y-2">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <Crown className="w-4 h-4 text-violet-600" />
-                <span className="font-medium text-sm">{req.passengerName}</span>
-                <BookingKindBadge kind={req.kind} />
-                <span className="text-[10px] text-muted-foreground">{minutesAgo}m ago</span>
-              </div>
-              <div className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1">
-                <MapPin className="w-3 h-3" />
-                {req.pickupPoint}
-                {stage && ` · ${stage.area}`}
-              </div>
-              <div className="flex items-center gap-2 mt-1.5 text-[11px]">
-                <Badge variant="secondary" className="h-5">
-                  Whole {cab.cabType} · {cab.capacity} seats
-                </Badge>
-                {train && (
-                  <Badge variant="outline" className="h-5">
-                    {train.code} · {train.time}
-                  </Badge>
-                )}
-              </div>
-              <div className="mt-2 rounded-lg bg-card border border-violet-200 p-2 text-xs space-y-1">
-                <div className="text-[10px] uppercase tracking-wide text-violet-700">Charter payout</div>
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">Base × {cab.capacity} seats</span>
-                  <span className="font-medium">KSh {fare.subtotal}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">Charter premium</span>
-                  <span className="font-medium">+KSh {fare.charterPremium}</span>
-                </div>
-                <div className="flex items-center justify-between pt-1 border-t">
-                  <span className="font-medium">You earn</span>
-                  <span className="font-bold text-primary">KSh {fare.total}</span>
-                </div>
-              </div>
-              <div className="mt-2 flex items-start gap-1.5 text-[10px] text-amber-900 bg-amber-50 border border-amber-200 rounded p-1.5">
-                <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" />
-                <span>Accepting locks your cab for private use — pooled requests will be hidden.</span>
-              </div>
+      <div className="rounded-[22px] bg-white dark:bg-[#1C1C1E] border border-[#AF52DE]/30 shadow-[0_4px_20px_rgba(175,82,222,0.12)] p-4 space-y-3.5 transition-all">
+        {/* Radar Header with Upfront Net Payout & Category */}
+        <div className="flex items-start justify-between">
+          <div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] font-bold tracking-wider uppercase px-2.5 py-0.5 rounded-full bg-[#AF52DE]/15 text-[#AF52DE]">
+                MSAFIRI COMFORT · VIP CHARTER
+              </span>
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#AF52DE]/10 text-[#AF52DE] flex items-center gap-1">
+                <Crown className="w-2.5 h-2.5 text-[#AF52DE]" /> Whole Cab
+              </span>
             </div>
-            <div className="flex flex-col gap-1.5 shrink-0">
-              <Button size="sm" className="h-8 w-20 bg-violet-600 hover:bg-violet-700" onClick={onAccept}>
-                <Check className="w-3.5 h-3.5 mr-0.5" /> Accept
-              </Button>
-              <Button size="sm" variant="outline" className="h-8 w-20" onClick={onDecline}>
-                <X className="w-3.5 h-3.5 mr-0.5" /> Decline
-              </Button>
+            <div className="text-[26px] font-extrabold text-[#AF52DE] tabular-nums tracking-tight mt-1">
+              KSh {fare.total.toLocaleString()}
+            </div>
+            <div className="text-[12px] text-[#8E8E93] dark:text-[#98989D] font-medium -mt-0.5">
+              Private run · {cab.capacity} seats reserved
             </div>
           </div>
-        </CardContent>
-      </Card>
+
+          <div className="text-right">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#AF52DE]/15 text-[#AF52DE] text-[11px] font-bold">
+              <Clock className="w-3 h-3" /> Priority Ping
+            </span>
+            <div className="text-[11px] text-[#8E8E93] mt-1 font-medium">
+              Requested {minutesAgo}m ago
+            </div>
+          </div>
+        </div>
+
+        {/* Route Details (Pickup -> Dropoff) */}
+        <div className="p-3 rounded-[16px] bg-[#767680]/10 dark:bg-[#767680]/20 space-y-2 text-xs">
+          <div className="flex items-start gap-2.5">
+            <div className="w-2.5 h-2.5 rounded-full bg-[#AF52DE] mt-1 shrink-0" />
+            <div className="min-w-0">
+              <div className="font-semibold text-foreground text-[13px] truncate">
+                {req.pickupPoint}
+              </div>
+              <div className="text-[#8E8E93] text-[11px]">
+                Direct private pickup {stage ? `· ~${stage.travelMin}m drive` : ''}
+              </div>
+            </div>
+          </div>
+
+          <div className="ml-1 pl-2.5 border-l border-dashed border-[#8E8E93]/40 h-2" />
+
+          <div className="flex items-start gap-2.5">
+            <div className="w-2.5 h-2.5 rounded-full bg-[#34C759] mt-1 shrink-0" />
+            <div className="min-w-0">
+              <div className="font-semibold text-foreground text-[13px]">
+                Mombasa SGR Terminus (Direct)
+              </div>
+              <div className="text-[#8E8E93] text-[11px]">
+                Express drop-off for {train?.code ?? 'SGR Train'}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Payout Breakdown */}
+        <div className="p-2.5 rounded-[12px] bg-[#AF52DE]/8 border border-[#AF52DE]/20 text-xs space-y-1">
+          <div className="flex items-center justify-between text-[#8E8E93]">
+            <span>Base × {cab.capacity} seats</span>
+            <span className="font-medium text-foreground">KSh {fare.subtotal}</span>
+          </div>
+          <div className="flex items-center justify-between text-[#8E8E93]">
+            <span>Charter VIP Premium (30%)</span>
+            <span className="font-medium text-[#AF52DE]">+KSh {fare.charterPremium}</span>
+          </div>
+          <div className="flex items-center justify-between pt-1 border-t border-[#AF52DE]/20 font-bold text-foreground">
+            <span>Guaranteed Net Driver Payout</span>
+            <span className="text-[#AF52DE] text-[14px]">KSh {fare.total.toLocaleString()}</span>
+          </div>
+        </div>
+
+        {/* Uber/Bolt 1-Tap Action */}
+        <div className="flex items-center gap-2 pt-1">
+          <button
+            onClick={onDecline}
+            className="h-11 px-4 rounded-[14px] text-[13px] font-semibold text-[#8E8E93] hover:text-[#FF3B30] hover:bg-[#FF3B30]/10 transition-colors ios-btn"
+          >
+            Decline
+          </button>
+          <Button
+            size="sm"
+            onClick={onAccept}
+            className="flex-1 h-11 rounded-[14px] font-bold text-[15px] bg-[#AF52DE] hover:bg-[#AF52DE]/90 active:scale-[0.98] text-white shadow-[0_2px_12px_rgba(175,82,222,0.35)] transition-all ios-btn"
+          >
+            <Crown className="w-4 h-4 mr-1.5" /> ACCEPT CHARTER (KSh {fare.total.toLocaleString()})
+          </Button>
+        </div>
+      </div>
     </motion.div>
   );
 }

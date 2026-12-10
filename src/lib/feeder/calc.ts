@@ -6,7 +6,9 @@
 //   2. FARE model: base KSh 450 (stage) + distance surcharge (off-stage) + charter premium.
 
 import type { Cab, Settings, Stage, Train, TripTiming, Booking, FareBreakdown, PickupKind, BookingKind } from './types';
-import { atTime, atTimeOnDate, SIM_NOW } from './seed';
+import { atTime, atTimeOnDate, SIM_NOW } from './reference';
+
+import { computeTotalStageTravelTime } from './traffic';
 
 const PEAK_HOURS = [
   { start: 6, end: 9 },     // morning rush
@@ -19,9 +21,10 @@ function isPeakHour(epochMs: number): boolean {
   return PEAK_HOURS.some(p => h >= p.start && h < p.end);
 }
 
-// Travel time from stage to terminus, peak-adjusted
+// Travel time from stage to terminus, dynamically adjusted for Likoni Ferry and Makupa Causeway
 export function travelTimeFor(stage: Stage, leaveAtMs: number): number {
-  return stage.travelMin + (isPeakHour(leaveAtMs) ? stage.peakAdjustMin : 0);
+  const result = computeTotalStageTravelTime(stage, leaveAtMs);
+  return result.totalTravelMin;
 }
 
 // Per-passenger total buffer (security + check-in + optional ticketing)

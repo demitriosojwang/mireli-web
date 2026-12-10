@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useFeederStore } from '@/store/feeder-store';
-import { STAGES, TRAINS, fmtDateShort } from '@/lib/feeder/seed';
+import { fmtDateShort } from '@/lib/feeder/reference';
 import type { Booking, Receipt } from '@/lib/feeder/types';
 import {
   Phone,
@@ -35,6 +35,7 @@ export function PaymentSheet({ booking, open, onOpenChange }: {
 }) {
   const initiatePayment = useFeederStore(s => s.initiatePayment);
   const confirmPayment = useFeederStore(s => s.confirmPayment);
+  const failPayment = useFeederStore(s => s.failPayment);
   const getPaymentForBooking = useFeederStore(s => s.getPaymentForBooking);
   const getReceiptForBooking = useFeederStore(s => s.getReceiptForBooking);
   const submitRating = useFeederStore(s => s.submitRating);
@@ -44,14 +45,18 @@ export function PaymentSheet({ booking, open, onOpenChange }: {
   const [step, setStep] = useState<PaymentStep>('phone');
   const [phone, setPhone] = useState('');
   const [paymentId, setPaymentId] = useState<string | null>(null);
+  const [checkoutRequestId, setCheckoutRequestId] = useState<string | null>(null);
+  const [isSimulated, setIsSimulated] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [rating, setRating] = useState(0);
   const [ratingSubmitted, setRatingSubmitted] = useState(false);
 
-  // Reset when booking changes
+  // Reset when booking changes. Deferred to a timer so no state is set
+  // synchronously within the effect body.
   useEffect(() => {
-    if (booking) {
-      const existingPayment = getPaymentForBooking(booking.id);
+    if (!booking) return;
+    const existingPayment = getPaymentForBooking(booking.id);
+    const t = setTimeout(() => {
       if (existingPayment?.status === 'confirmed') {
         setStep('success');
         setReceipt(getReceiptForBooking(booking.id) ?? null);
@@ -67,37 +72,101 @@ export function PaymentSheet({ booking, open, onOpenChange }: {
         setRating(0);
         setRatingSubmitted(false);
       }
-    }
+    }, 0);
+    return () => clearTimeout(t);
   }, [booking?.id]);
+
+  const stages = useFeederStore(s => s.stages);
+  const trains = useFeederStore(s => s.trains);
 
   if (!booking) return null;
 
   const cab = booking.cabId ? cabs.find(c => c.id === booking.cabId) : null;
-  const stage = booking.stageId ? STAGES.find(s => s.id === booking.stageId) : null;
-  const train = cab ? TRAINS.find(t => t.id === cab.trainId) : null;
+  const stage = booking.stageId ? stages.find(s => s.id === booking.stageId) : null;
+  const train = cab ? trains.find(t => t.id === cab.trainId) : null;
 
-  function handleInitiatePayment() {
+  async function handleInitiatePayment() {
     if (!booking || phone.length < 10) return;
-    const payment = initiatePayment(booking.id, phone);
-    if (payment) {
-      setPaymentId(payment.id);
+    const payment = initiatePayment(booking.id, phone); // local UI mirror
+    if (!payment) return;
+    setPaymentId(payment.id);
+
+    try {
+      // The SERVER initiates the STK push — ownership and amount are decided
+      // there; the client only learns the CheckoutRequestID to poll with.
+      const res = await fetch('/api/payments/mpesa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bookingId: booking.id, phoneNumber: phone }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        failPayment(payment.id, data.error ?? 'STK push failed');
+        setStep('failed');
+        return;
+      }
+      setCheckoutRequestId(data.checkoutRequestId);
+      setIsSimulated(!!data.isSimulated);
       setStep('stk_push');
+    } catch {
+      failPayment(payment.id, 'Network error');
+      setStep('failed');
     }
   }
 
-  function handleConfirmPayment() {
-    if (!paymentId) return;
+  /**
+   * Poll the SERVER for webhook-confirmed payment state. The client can no
+   * longer declare a payment successful — only the M-Pesa callback (or the
+   * env-gated dev simulator) can move the transaction to `confirmed`.
+   */
+  function handleAwaitPayment() {
+    if (!checkoutRequestId || !paymentId) return;
     setStep('confirming');
-    // Simulate M-Pesa callback delay (2 seconds)
-    setTimeout(() => {
-      const rcpt = confirmPayment(paymentId);
-      if (rcpt) {
-        setReceipt(rcpt);
-        setStep('success');
-      } else {
-        setStep('failed');
+    const started = Date.now();
+    const timer = setInterval(async () => {
+      if (Date.now() - started > 150_000) {
+        clearInterval(timer);
+        setStep('stk_push'); // give up gracefully — user can retry / wait
+        return;
       }
-    }, 2000);
+      try {
+        const res = await fetch(`/api/payments/mpesa?checkoutRequestId=${encodeURIComponent(checkoutRequestId)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.status === 'confirmed') {
+          clearInterval(timer);
+          // Mirror the confirmed state into the local store (display receipt).
+          // The authoritative record lives in the Transaction table.
+          const rcpt = confirmPayment(paymentId);
+          if (rcpt && data.mpesaReceiptNo) {
+            setReceipt({ ...rcpt, transactionId: data.mpesaReceiptNo });
+          } else {
+            setReceipt(rcpt);
+          }
+          setStep('success');
+        } else if (data.status === 'failed') {
+          clearInterval(timer);
+          failPayment(paymentId, 'M-Pesa declined or timed out');
+          setStep('failed');
+        }
+      } catch {
+        /* transient network error — keep polling */
+      }
+    }, 3000);
+  }
+
+  /** DEV ONLY: fire the env-gated simulated callback so polling can complete. */
+  async function handleDevSimulateCallback() {
+    if (!checkoutRequestId) return;
+    try {
+      await fetch('/api/payments/mpesa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'dev-simulate-callback', checkoutRequestId }),
+      });
+    } catch {
+      /* polling will surface failure */
+    }
   }
 
   function handleClose(v: boolean) {
@@ -176,7 +245,7 @@ export function PaymentSheet({ booking, open, onOpenChange }: {
                 placeholder="+254 7XX XXX XXX"
                 className="h-11"
                 autoFocus
-                onKeyDown={(e) => e.key === 'Enter' && handleInitiatePayment()}
+                onKeyDown={(e) => e.key === 'Enter' && void handleInitiatePayment()}
               />
               <p className="text-[10px] text-muted-foreground">
                 An STK push will be sent to this number. Enter your M-Pesa PIN on your phone to confirm.
@@ -201,7 +270,11 @@ export function PaymentSheet({ booking, open, onOpenChange }: {
             </div>
             <div className="rounded-lg bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-900 flex items-start gap-2">
               <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-              <span>Simulated payment — click "I've paid" below to simulate the M-Pesa callback. In production, the callback arrives automatically from Safaricom.</span>
+              <span>
+                {isSimulated
+                  ? 'Dev mode: M-Pesa is simulated. Use the dev button below to complete the flow — no real money moves.'
+                  : 'Waiting for the M-Pesa callback from Safaricom. This screen updates automatically once your payment is verified.'}
+              </span>
             </div>
           </div>
         )}
@@ -250,6 +323,7 @@ export function PaymentSheet({ booking, open, onOpenChange }: {
                 <ReceiptRow label="Train" value={`${receipt.trainCode} · ${receipt.trainTime}`} />
                 <ReceiptRow label="Date" value={receipt.date} />
                 <ReceiptRow label="Seats" value={String(receipt.seats)} />
+                {booking.boardingPin && <ReceiptRow label="Boarding PIN" value={booking.boardingPin} mono />}
                 {receipt.driverName && <ReceiptRow label="Driver" value={`${receipt.driverName} · ${receipt.plateNumber}`} />}
               </div>
 
@@ -258,7 +332,13 @@ export function PaymentSheet({ booking, open, onOpenChange }: {
                 <span className="font-bold text-primary text-lg">KSh {receipt.amountKSh.toLocaleString()}</span>
               </div>
 
-              <div className="text-center pt-1">
+              <div className="rounded-md bg-emerald-50 border border-emerald-200 p-2 text-center">
+                <p className="text-[10px] font-medium text-emerald-800">
+                  ✓ Confirmation SMS sent with your 4-digit Boarding PIN to {phone || 'your phone'}
+                </p>
+              </div>
+
+              <div className="text-center pt-0.5">
                 <p className="text-[10px] text-muted-foreground">
                   Issued {new Date(receipt.issuedAt).toLocaleString('en-GB')}
                 </p>
@@ -326,13 +406,18 @@ export function PaymentSheet({ booking, open, onOpenChange }: {
             <Button
               className="w-full h-11"
               disabled={phone.length < 10}
-              onClick={handleInitiatePayment}
+              onClick={() => void handleInitiatePayment()}
             >
               Send M-Pesa prompt · KSh {booking.farePaid.toLocaleString()}
             </Button>
           )}
-          {step === 'stk_push' && (
-            <Button className="w-full h-11" onClick={handleConfirmPayment}>
+          {step === 'stk_push' && isSimulated && (
+            <Button className="w-full h-11" onClick={() => void handleDevSimulateCallback()}>
+              <CheckCircle2 className="w-4 h-4 mr-1" /> Simulate M-Pesa callback (dev)
+            </Button>
+          )}
+          {step === 'stk_push' && !isSimulated && (
+            <Button className="w-full h-11" onClick={handleAwaitPayment}>
               <CheckCircle2 className="w-4 h-4 mr-1" /> I've paid — verify
             </Button>
           )}

@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Separator } from '@/components/ui/separator';
-import { STAGES, TRAINS, fmtDateShort } from '@/lib/feeder/seed';
+import { fmtDateShort } from '@/lib/feeder/reference';
 import { computeTripTiming, computeFare } from '@/lib/feeder/calc';
 import type { Cab } from '@/lib/feeder/types';
 import { useFeederStore } from '@/store/feeder-store';
@@ -32,6 +32,8 @@ export function BookingSheet({ cab, open, onOpenChange }: {
   const [hasTicket, setHasTicket] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const settings = useFeederStore(s => s.settings);
+  const stages = useFeederStore(s => s.stages);
+  const trains = useFeederStore(s => s.trains);
   const pickupKind = useFeederStore(s => s.pickupKind);
   const offStageDistanceKm = useFeederStore(s => s.offStageDistanceKm);
   const bookingKind = useFeederStore(s => s.bookingKind);
@@ -43,8 +45,8 @@ export function BookingSheet({ cab, open, onOpenChange }: {
 
   if (!cab) return null;
 
-  const stage = STAGES.find(s => s.id === cab.stageId);
-  const train = TRAINS.find(t => t.id === cab.trainId);
+  const stage = stages.find(s => s.id === cab.stageId);
+  const train = trains.find(t => t.id === cab.trainId);
   if (!stage || !train) return null;
 
   const timing = computeTripTiming(cab, stage, train, settings, hasTicket, undefined, selectedDate);

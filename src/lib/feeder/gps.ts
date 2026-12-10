@@ -2,8 +2,7 @@
 // In production, these would use PostGIS ST_Distance / ST_MakeLine on the server.
 // Here we simulate with Haversine distance and linear interpolation.
 
-import type { CabETA, DriverPosition, Stage } from './types';
-import { TERMINUS_GPS } from './seed';
+import type { DriverPosition, Stage } from './types';
 
 // Haversine distance between two GPS points (km)
 export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -35,38 +34,8 @@ export function interpolatePosition(
   };
 }
 
-// Compute a driver's simulated live position based on their route progress.
-// Inbound: cab starts at stage, heads to terminus (progress 0→1)
-// Outbound: cab starts at terminus, heads to stage (progress 0→1)
-export function computeDriverPosition(
-  cabId: string,
-  stage: Stage,
-  direction: 'inbound' | 'outbound',
-  routeProgress: number,
-): DriverPosition {
-  const origin = direction === 'inbound' ? stage : TERMINUS_GPS;
-  const destination = direction === 'inbound' ? TERMINUS_GPS : stage;
-  const pos = interpolatePosition(origin, destination, routeProgress);
-
-  // Heading: rough bearing from origin to destination
-  const heading = computeBearing(origin.lat, origin.lng, destination.lat, destination.lng);
-
-  // Simulated speed: 30-50 km/h typical for Mombasa roads
-  const speedKmh = 30 + Math.random() * 20;
-
-  return {
-    cabId,
-    lat: pos.lat,
-    lng: pos.lng,
-    heading,
-    speedKmh: Math.round(speedKmh),
-    recordedAt: Date.now(),
-    routeProgress,
-  };
-}
-
 // Compute bearing between two GPS points (0-359 degrees)
-function computeBearing(lat1: number, lng1: number, lat2: number, lng2: number): number {
+export function computeBearing(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const dLng = toRad(lng2 - lng1);
   const y = Math.sin(dLng) * Math.cos(toRad(lat2));
   const x =

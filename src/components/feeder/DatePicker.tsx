@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { fmtDateShort, isToday, isTomorrow, todayStr } from '@/lib/feeder/seed';
+import { fmtDateShort, isToday, isTomorrow, todayStr } from '@/lib/feeder/reference';
 import { Calendar as CalendarIcon, ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -40,14 +40,14 @@ export function DatePicker({ value, onChange }: {
   }
 
   return (
-    <div className="flex gap-2">
+    <div className="p-0.5 rounded-[10px] bg-[#767680]/15 dark:bg-[#767680]/28 border border-black/[0.04] dark:border-white/[0.06] flex items-center">
       <button
         onClick={() => onChange(todayStr())}
         className={cn(
-          'flex-1 py-2 px-3 rounded-xl border text-sm font-medium transition-all',
+          'flex-1 py-1.5 px-2 rounded-[8px] text-[13px] font-semibold transition-all duration-200 ios-btn',
           isToday(value)
-            ? 'bg-primary text-primary-foreground border-primary shadow-sm'
-            : 'bg-card hover:bg-accent border-border',
+            ? 'ios-segmented-item-active'
+            : 'ios-segmented-item-inactive hover:text-foreground',
         )}
       >
         Today
@@ -55,10 +55,10 @@ export function DatePicker({ value, onChange }: {
       <button
         onClick={quickTomorrow}
         className={cn(
-          'flex-1 py-2 px-3 rounded-xl border text-sm font-medium transition-all',
+          'flex-1 py-1.5 px-2 rounded-[8px] text-[13px] font-semibold transition-all duration-200 ios-btn',
           isTomorrow(value)
-            ? 'bg-primary text-primary-foreground border-primary shadow-sm'
-            : 'bg-card hover:bg-accent border-border',
+            ? 'ios-segmented-item-active'
+            : 'ios-segmented-item-inactive hover:text-foreground',
         )}
       >
         Tomorrow
@@ -67,18 +67,18 @@ export function DatePicker({ value, onChange }: {
         <PopoverTrigger asChild>
           <button
             className={cn(
-              'flex-1 py-2 px-3 rounded-xl border text-sm font-medium transition-all flex items-center justify-center gap-1.5',
+              'flex-1 py-1.5 px-2 rounded-[8px] text-[13px] font-semibold transition-all duration-200 ios-btn flex items-center justify-center gap-1.5',
               !isToday(value) && !isTomorrow(value)
-                ? 'bg-primary text-primary-foreground border-primary shadow-sm'
-                : 'bg-card hover:bg-accent border-border',
+                ? 'ios-segmented-item-active'
+                : 'ios-segmented-item-inactive hover:text-foreground',
             )}
           >
             <CalendarIcon className="w-3.5 h-3.5" />
-            {!isToday(value) && !isTomorrow(value) ? fmtDateShort(value) : 'Pick date'}
+            <span className="truncate">{!isToday(value) && !isTomorrow(value) ? fmtDateShort(value) : 'Pick date'}</span>
             <ChevronDown className="w-3 h-3 opacity-50" />
           </button>
         </PopoverTrigger>
-        <PopoverContent className="w-auto p-0" align="center">
+        <PopoverContent className="w-auto p-0 rounded-2xl shadow-xl border border-black/[0.08] dark:border-white/[0.12]" align="center">
           <Calendar
             mode="single"
             selected={selectedDate}

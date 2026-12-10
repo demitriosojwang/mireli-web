@@ -24,7 +24,7 @@ import {
 } from '@/lib/feeder/security';
 
 export function LoginScreen() {
-  const loginWith2FA = useFeederStore(s => s.loginWith2FA);
+  const login = useFeederStore(s => s.login);
   const checkRateLimit = useFeederStore(s => s.checkRateLimit);
   const needs2FA = useFeederStore(s => s.needs2FA);
   const loginAttempts = useFeederStore(s => s.loginAttempts);
@@ -33,57 +33,81 @@ export function LoginScreen() {
   const [otp, setOtp] = useState('');
   const [twoFactorCode, setTwoFactorCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
+  const [devCode, setDevCode] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rateLimited, setRateLimited] = useState(false);
   const [rateLimitMs, setRateLimitMs] = useState(0);
 
   const isEmail = identifier.includes('@');
 
-  function handleSendOtp() {
+  async function handleSendOtp() {
     if (!isValidIdentifier(identifier)) {
       setError('Enter a valid email or phone number');
       return;
     }
 
-    // Check rate limit
-    const rateCheck = checkRateLimit(identifier);
-    if (rateCheck.limited) {
-      setRateLimited(true);
-      setRateLimitMs(rateCheck.remainingMs);
-      setError(`Too many attempts. Try again in ${fmtLockoutRemaining(rateCheck.remainingMs)}.`);
-      return;
-    }
-
+    setSending(true);
     setError(null);
-    setOtpSent(true);
-    // In production: POST /auth/otp/send
-    // The server returns the SAME response regardless of whether the email exists
-    // (anti-enumeration). The OTP is only sent if the email is registered.
-    // For the prototype, we proceed regardless.
+    try {
+      const res = await fetch('/api/auth/otp/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || 'Could not send the code. Try again.');
+        if (res.status === 429) {
+          setRateLimited(true);
+          setRateLimitMs((data.retryAfterS ?? 60) * 1000);
+        }
+        return;
+      }
+      setOtpSent(true);
+      // Dev only: the server returns the code when SMS delivery is simulated
+      if (data.devCode) {
+        setDevCode(data.devCode);
+        setOtp(data.devCode);
+      }
+    } catch {
+      setError('Network error — check your connection and try again.');
+    } finally {
+      setSending(false);
+    }
   }
 
-  function handleVerifyOtp() {
+  async function handleVerifyOtp() {
     if (otp.length < 4) {
-      setError('Enter the 4-6 digit code');
+      setError('Enter the 6-digit code');
       return;
     }
+    setVerifying(true);
+    setError(null);
+    try {
+      const { signIn } = await import('next-auth/react');
+      const result = await signIn('otp', {
+        identifier,
+        code: otp,
+        redirect: false,
+      });
 
-    // If 2FA is required (admin), check the 2FA code
-    const result = loginWith2FA(identifier, otp, needs2FA ? twoFactorCode : undefined);
-
-    if (!result.success) {
-      setError(result.error || 'Verification failed');
-      if (result.error?.includes('Too many') || result.error?.includes('attempts')) {
-        setRateLimited(true);
-        const rateCheck = checkRateLimit(identifier);
-        if (rateCheck.limited) {
-          setRateLimitMs(rateCheck.remainingMs);
-        }
+      if (result?.error) {
+        setError('Invalid or expired code. Request a new one if needed.');
+        return;
       }
-      return;
-    }
 
-    // Success — the store handles the session creation
+      // Server session established — mirror it into the local UI store
+      const { getSession } = await import('next-auth/react');
+      const session = await getSession();
+      void session; // roles/claims now come from the server; the UI store tracks display state
+      login(identifier);
+    } catch {
+      setError('Sign-in failed — check the code and try again.');
+    } finally {
+      setVerifying(false);
+    }
   }
 
   function reset() {
@@ -91,6 +115,7 @@ export function LoginScreen() {
     setOtp('');
     setTwoFactorCode('');
     setOtpSent(false);
+    setDevCode(null);
     setError(null);
     setRateLimited(false);
   }
@@ -103,12 +128,12 @@ export function LoginScreen() {
           initial={{ opacity: 0, scale: 0.9 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ duration: 0.4 }}
-          className="w-20 h-20 rounded-2xl overflow-hidden shadow-xl mb-6"
+          className="w-20 h-20 rounded-2xl overflow-hidden shadow-xl mb-6 bg-white p-1"
         >
-          <img src="/msafiri-logo.png" alt="msafiri" className="w-full h-full object-cover" />
+          <img src="/mireli-logo.png" alt="Mireli" className="w-full h-full object-contain" />
         </motion.div>
-        <h1 className="text-2xl font-bold tracking-tight mb-1">msafiri</h1>
-        <p className="text-sm text-muted-foreground mb-8">Ride · Connect · Journey</p>
+        <h1 className="text-2xl font-bold tracking-tight mb-1">Mireli</h1>
+        <p className="text-sm text-muted-foreground mb-8">SGR Feeder Cabs & Shuttles</p>
 
         <motion.div
           initial={{ opacity: 0, y: 10 }}
@@ -157,13 +182,13 @@ export function LoginScreen() {
                   placeholder="you@example.com or +254 7XX XXX XXX"
                   className="h-11"
                   autoFocus
-                  onKeyDown={(e) => e.key === 'Enter' && handleSendOtp()}
-                  disabled={rateLimited}
+                  onKeyDown={(e) => e.key === 'Enter' && void handleSendOtp()}
+                  disabled={rateLimited || sending}
                 />
               </div>
               {error && <p className="text-xs text-destructive">{error}</p>}
-              <Button className="w-full h-11" onClick={handleSendOtp} disabled={rateLimited}>
-                Continue <ArrowRight className="w-4 h-4 ml-1" />
+              <Button className="w-full h-11" onClick={() => void handleSendOtp()} disabled={rateLimited || sending}>
+                {sending ? 'Sending…' : 'Continue'} <ArrowRight className="w-4 h-4 ml-1" />
               </Button>
             </>
           ) : (
@@ -216,12 +241,21 @@ export function LoginScreen() {
                 </motion.div>
               )}
 
+              {devCode && (
+                <div className="rounded-lg bg-primary/5 border border-primary/20 p-2.5 text-[11px] text-primary flex items-start gap-2">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    <span className="font-semibold">Dev mode:</span> SMS is simulated — your code is{' '}
+                    <span className="font-mono font-bold tracking-wider">{devCode}</span>
+                  </span>
+                </div>
+              )}
               {error && <p className="text-xs text-destructive">{error}</p>}
-              <Button className="w-full h-11" onClick={handleVerifyOtp} disabled={rateLimited}>
-                Verify & log in <ArrowRight className="w-4 h-4 ml-1" />
+              <Button className="w-full h-11" onClick={() => void handleVerifyOtp()} disabled={rateLimited || verifying}>
+                {verifying ? 'Verifying…' : 'Verify & log in'} <ArrowRight className="w-4 h-4 ml-1" />
               </Button>
               <p className="text-[10px] text-center text-muted-foreground">
-                Demo: any OTP works. In production, this is sent via SMS or email.
+                A 6-digit code is sent by SMS and expires in 10 minutes.
               </p>
             </>
           )}

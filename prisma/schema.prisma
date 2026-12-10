@@ -1,8 +1,5 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+// msafiri — SGR Feeder Domain Database Schema
+// Optimized for SQLite (local dev) and PostgreSQL + PostGIS (production)
 
 generator client {
   provider = "prisma-client-js"
@@ -14,19 +11,295 @@ datasource db {
 }
 
 model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  name      String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id            String         @id @default(cuid())
+  email         String?        @unique
+  phone         String?        @unique
+  name          String
+  role          String         @default("passenger") // passenger, driver, admin, sacco_manager
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  driverProfile DriverProfile?
+  bookings      Booking[]
+  auditLogs     AuditLog[]
 }
 
-model Post {
-  id        String   @id @default(cuid())
-  title     String
-  content   String?
-  published Boolean  @default(false)
-  authorId  String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+/// Canonical platform pricing + timing configuration.
+/// Single row — the server-side pricing authority reads this (seed fallback in dev).
+model AppSettings {
+  id                    String @id @default("singleton")
+  securityBufferMin     Int    @default(15)
+  ticketingBufferMin    Int    @default(20)
+  checkInBufferMin      Int    @default(10)
+  minFillThreshold      Float  @default(0.7)
+  lockCutoffMin         Int    @default(30)
+  nudgeDiscountPct      Int    @default(10)
+  nudgeWindowMin        Int    @default(60)
+  baseFareStage         Int    @default(450)
+  offStageSurchargePerKm Int   @default(50)
+  offStageMaxRadiusKm   Int    @default(3)
+  charterMultiplier     Float  @default(1.3)
+}
+
+model Sacco {
+  id             String          @id @default(cuid())
+  name           String // e.g. "Likoni Matatu Sacco", "Coast Bus", "Diani Travelers"
+  registrationNo String          @unique
+  contactPhone   String
+  commissionPct  Float           @default(1.5) // Management override percentage
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  vehicles       Vehicle[]
+  drivers        DriverProfile[]
+}
+
+model DriverProfile {
+  id               String           @id @default(cuid())
+  userId           String           @unique
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  saccoId          String?
+  sacco            Sacco?           @relation(fields: [saccoId], references: [id])
+  nationalId       String?
+  ntsaBadge        String?
+  dlNumber         String?
+  rating           Float            @default(5.0)
+  totalTrips       Int              @default(0)
+  isVerified       Boolean          @default(false)
+  isAvailable      Boolean          @default(true)
+  complianceStatus String           @default("pending_verification") // pending_verification, verified, rejected, suspended
+  currentVehicleId String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  vehicles         Vehicle[]
+  documents        DriverDocument[]
+  walletEntries    WalletEntry[]
+}
+
+model DriverDocument {
+  id              String        @id @default(cuid())
+  driverProfileId String
+  driverProfile   DriverProfile @relation(fields: [driverProfileId], references: [id], onDelete: Cascade)
+  type            String        // national_id, driving_license, ntsa_badge, good_conduct, inspection_cert, psv_insurance, logbook
+  documentNumber  String?
+  fileKey         String?       // UploadThing file key — durable reference to the stored scan
+  fileName        String?       // original scan filename for display
+  fileSize        Int?          // bytes
+  fileUrl         String?       // legacy placeholder URLs; superseded by fileKey
+  status          String        @default("pending") // pending, verified, rejected, expired
+  rejectionReason String?
+  expiryDate      DateTime?
+  verifiedAt      DateTime?
+  verifiedBy      String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+}
+
+model Stage {
+  id             String    @id @default(cuid())
+  name           String // e.g. 'Likoni Ferry Container', 'Fayaz (Kona Mpya)'
+  area           String // 'Likoni', 'Ukunda', 'Bamburi', 'Mtwapa', 'Malindi', 'Kombani'
+  coast          String // 'south', 'north'
+  travelMin      Int // Typical travel time to/from Miritini Terminus
+  peakAdjustMin  Int // Peak-hour delay adjustment in minutes
+  landmark       String?
+  lat            Float // Latitude (e.g. -4.0812)
+  lng            Float // Longitude (e.g. 39.6648)
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  pickupBookings Booking[]
+  vehicles       Vehicle[]
+  trips          Trip[]
+}
+
+model TrainSchedule {
+  id           String    @id @default(cuid())
+  code         String // e.g. 'Madaraka Express (E1)', 'Inter-County', 'Night Train'
+  time         String // 'HH:MM' (24h) e.g. '15:00'
+  direction    String // 'inbound' (departs MTM), 'outbound' (arrives MTM)
+  origin       String
+  destination  String
+  delayMinutes Int       @default(0)
+  status       String    @default("on_time") // on_time, delayed, cancelled
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  vehicles     Vehicle[]
+  trips        Trip[]
+  alerts       TrainAlert[]
+}
+
+/// One row per (train, delayMinutes) we have already alerted. Dedup guard so
+/// repeated cron polls never re-text the same delay.
+model TrainAlert {
+  id           String        @id @default(cuid())
+  trainId      String
+  train        TrainSchedule @relation(fields: [trainId], references: [id], onDelete: Cascade)
+  delayMinutes Int
+  source       String? // where the report came from (live feed detail / simulated)
+  createdAt    DateTime      @default(now())
+
+  @@unique([trainId, delayMinutes])
+}
+
+model Vehicle {
+  id                String         @id @default(cuid())
+  plateNumber       String         @unique
+  cabType           String // '4-seater', '7-seater', '11-seater', '14-seater'
+  capacity          Int
+  bookedSeats       Int            @default(0)
+  status            String         @default("filling") // 'filling', 'locked', 'departed', 'arrived'
+  baseFare          Int            @default(450)
+  currentFare       Int            @default(450)
+  charterLocked     Boolean        @default(false)
+  inspectionExpiry  DateTime?
+  insuranceExpiry   DateTime?
+  stageId           String
+  stage             Stage          @relation(fields: [stageId], references: [id])
+  trainScheduleId   String
+  trainSchedule     TrainSchedule  @relation(fields: [trainScheduleId], references: [id])
+  driverProfileId   String?
+  driverProfile     DriverProfile? @relation(fields: [driverProfileId], references: [id])
+  saccoId           String?
+  sacco             Sacco?         @relation(fields: [saccoId], references: [id])
+  direction         String         @default("inbound")
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  bookings          Booking[]
+  trips             Trip[]
+  ratings           Rating[]
+}
+
+model Trip {
+  id               String        @id @default(cuid())
+  vehicleId        String
+  vehicle          Vehicle       @relation(fields: [vehicleId], references: [id])
+  stageId          String
+  stage            Stage         @relation(fields: [stageId], references: [id])
+  trainScheduleId  String
+  trainSchedule    TrainSchedule @relation(fields: [trainScheduleId], references: [id])
+  direction        String // 'inbound', 'outbound'
+  status           String        @default("scheduled") // 'scheduled', 'en_route', 'completed', 'cancelled'
+  scheduledLeaveAt DateTime
+  actualDepartedAt DateTime?
+  actualArrivedAt  DateTime?
+  earningsKSh      Int           @default(0)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  bookings         Booking[]
+}
+
+model Booking {
+  id                 String        @id @default(cuid())
+  tripId             String?
+  trip               Trip?         @relation(fields: [tripId], references: [id])
+  vehicleId          String?
+  vehicle            Vehicle?      @relation(fields: [vehicleId], references: [id])
+  stageId            String
+  stage              Stage         @relation(fields: [stageId], references: [id])
+  userId             String?
+  user               User?         @relation(fields: [userId], references: [id])
+  passengerName      String
+  passengerPhone     String?
+  pickupPoint        String
+  pickupKind         String        @default("stage") // 'stage', 'off-stage'
+  offStageDistanceKm Float?
+  hasTicket          Boolean       @default(false)
+  direction          String // 'inbound', 'outbound'
+  kind               String        @default("pooled") // 'pooled', 'charter'
+  seatsReserved      Int           @default(1)
+  farePaid           Int // KSh — ALWAYS server-computed; client-sent values are ignored
+  boardingPin        String // 4-digit Uber-style Boarding PIN (e.g. "7294")
+  status             String        @default("awaiting_payment") // 'awaiting_payment', 'confirmed', 'en_route', 'completed', 'cancelled'
+  isMine             Boolean       @default(false)
+  /// Opaque token for the public Share-My-Trip tracking link (generated at
+  /// creation; legacy rows may be null until first share)
+  shareToken         String?       @unique
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  transactions       Transaction[]
+  rating             Rating?
+  walletEntries      WalletEntry[]
+  safetyEvents       SafetyEvent[]
+}
+
+model Transaction {
+  id                 String    @id @default(cuid())
+  bookingId          String
+  booking            Booking   @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  amountKSh          Int
+  status             String    @default("pending") // 'pending', 'stk_push_sent', 'confirmed', 'failed', 'refunded'
+  provider           String    @default("mpesa") // 'mpesa', 'airtel', 'card', 'cash'
+  checkoutRequestId  String?
+  merchantRequestId  String?
+  mpesaReceiptNo     String?
+  phone              String?
+  feePlatform        Int       @default(0) // Platform fee split
+  feeDriver          Int       @default(0) // Driver payout split
+  feeSacco           Int       @default(0) // Sacco override split
+  idempotencyKey     String    @unique
+  isSimulated        Boolean   @default(false) // true when Daraja ran in simulated/dev mode
+  initiatedAt        DateTime  @default(now())
+  confirmedAt        DateTime?
+  failedReason       String?
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id])
+  actorName  String
+  actorRole  String
+  action     String // e.g. 'booking.create', 'admin.autoassign', 'payment.confirm'
+  entityType String // 'booking', 'vehicle', 'payment', 'session'
+  entityId   String?
+  metadata   String? // JSON string
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+}
+
+model Rating {
+  id            String   @id @default(cuid())
+  bookingId     String   @unique
+  booking       Booking  @relation(fields: [bookingId], references: [id])
+  vehicleId     String
+  vehicle       Vehicle  @relation(fields: [vehicleId], references: [id])
+  passengerName String
+  stars         Int // 1 to 5
+  comment       String?
+  createdAt     DateTime @default(now())
+}
+
+/// Driver wallet ledger — every earning, payout, refund and bonus is an
+/// append-only entry; balance = SUM(amountKSh). Reconciles against Daraja B2C.
+model WalletEntry {
+  id            String    @id @default(cuid())
+  driverProfileId String
+  driverProfile DriverProfile @relation(fields: [driverProfileId], references: [id], onDelete: Cascade)
+  type          String // 'earning' | 'payout' | 'refund_debit' | 'refund_credit' | 'bonus'
+  amountKSh     Int // positive = credit to driver, negative = debit from driver
+  bookingId     String?
+  booking       Booking?  @relation(fields: [bookingId], references: [id])
+  tripReference String? // Daraja ConversationID / B2C transaction id
+  isSimulated   Boolean   @default(false)
+  note          String?
+  createdAt     DateTime  @default(now())
+
+  @@index([driverProfileId, createdAt])
+}
+
+/// Safety events — SOS taps and trip incidents, with the vehicle position at
+/// report time, surfaced to the dispatch room / admin console.
+model SafetyEvent {
+  id              String   @id @default(cuid())
+  bookingId       String?
+  booking         Booking? @relation(fields: [bookingId], references: [id])
+  reporterRole    String // 'passenger' | 'driver'
+  reportedBy      String // user id or identifier
+  kind            String   @default("sos") // 'sos' | 'accident' | 'harassment' | 'other'
+  note            String?
+  lat             Float?
+  lng             Float?
+  plateNumber     String?
+  status          String   @default("open") // 'open' | 'acknowledged' | 'resolved'
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 }

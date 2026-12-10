@@ -1,7 +1,8 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
+import { PWAInstallPrompt } from "@/components/feeder/PWAInstallPrompt";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -13,18 +14,32 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+export const viewport: Viewport = {
+  themeColor: "#003B73",
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+};
+
 export const metadata: Metadata = {
-  title: "msafiri — Mombasa Terminus",
-  description: "Book a cab to or from the Mombasa SGR Terminus. msafiri connects passengers with shared and private cab services along the Kenya coast.",
-  keywords: ["msafiri", "SGR", "Mombasa", "Cab", "Kenya", "Transport", "Kenya Coast"],
-  authors: [{ name: "msafiri" }],
+  title: "Mireli — SGR Feeder Cabs & Shuttles | Mombasa Terminus",
+  description: "Book guaranteed connecting cabs and shuttles for the SGR Madaraka Express at Mombasa Terminus. Mireli connects passengers with pooled and private rides along the Kenya coast.",
+  keywords: ["Mireli", "msafiri", "SGR", "Mombasa Terminus", "Madaraka Express", "Cab", "Shuttle", "Kenya", "Transport", "Likoni", "Diani", "Nyali"],
+  authors: [{ name: "Mireli" }],
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Mireli",
+  },
   icons: {
-    icon: "/msafiri-logo.png",
-    apple: "/msafiri-logo.png",
+    icon: "/mireli-logo.png",
+    apple: "/mireli-logo.png",
   },
   openGraph: {
-    title: "msafiri — Mombasa Terminus",
-    description: "Book a cab to or from the SGR terminus. Shared rides, private charters, Kenya coast.",
+    title: "Mireli — SGR Feeder Cabs & Shuttles",
+    description: "Guaranteed connecting rides for the Madaraka Express SGR train at Mombasa Terminus.",
     type: "website",
   },
 };
@@ -41,6 +56,7 @@ export default function RootLayout({
       >
         {children}
         <Toaster />
+        <PWAInstallPrompt />
       </body>
     </html>
   );

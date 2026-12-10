@@ -8,8 +8,8 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { STAGES, TRAINS, TRAINS_BY_DIR } from '@/lib/feeder/seed';
 import { useFeederStore } from '@/store/feeder-store';
+import { DispatchConsole } from './DispatchConsole';
 import {
   Train as TrainIcon,
   MapPin,
@@ -29,16 +29,29 @@ import {
   Shield,
   Zap,
   ArrowRight,
+  Building2,
+  Hotel,
+  Radio,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
+import { CoastalMap } from './CoastalMap';
+import { SaccoPortal } from './SaccoPortal';
+import { ConciergePortal } from './ConciergePortal';
+import { PricingConsole } from './PricingConsole';
 
 export function AdminView() {
   const cabs = useFeederStore(s => s.cabs);
   const bookings = useFeederStore(s => s.bookings);
   const requests = useFeederStore(s => s.requests);
   const settings = useFeederStore(s => s.settings);
-  const [tab, setTab] = useState<'arrivals' | 'departures' | 'stages' | 'charters' | 'autoassign' | 'revenue' | 'audit'>('arrivals');
+  const stages = useFeederStore(s => s.stages);
+  const trains = useFeederStore(s => s.trains);
+  const trainsByDir = useMemo(() => ({
+    inbound: trains.filter(t => t.direction === 'inbound'),
+    outbound: trains.filter(t => t.direction === 'outbound'),
+  }), [trains]);
+  const [tab, setTab] = useState<'dispatch' | 'arrivals' | 'departures' | 'stages' | 'charters' | 'autoassign' | 'revenue' | 'audit' | 'sacco' | 'concierge' | 'pricing'>('dispatch');
 
   // Aggregate metrics
   const metrics = useMemo(() => {
@@ -67,7 +80,7 @@ export function AdminView() {
 
   // Stage coverage analysis — surfaces coverage gaps
   const stageCoverage = useMemo(() => {
-    return STAGES.map(stage => {
+    return stages.map(stage => {
       const inboundCabs = cabs.filter(c =>
         c.stageId === stage.id && c.direction === 'inbound' && c.status === 'filling',
       );
@@ -99,6 +112,14 @@ export function AdminView() {
   const gapStages = stageCoverage.filter(s => s.hasGap);
   const coveredStages = stageCoverage.filter(s => s.hasCoverage && !s.hasGap);
   const emptyStages = stageCoverage.filter(s => !s.hasCoverage && s.waitingPassengers === 0);
+
+  const waitingCountsByStage = useMemo(() => {
+    const map: Record<string, number> = {};
+    stageCoverage.forEach(s => {
+      if (s.waitingPassengers > 0) map[s.stage.id] = s.waitingPassengers;
+    });
+    return map;
+  }, [stageCoverage]);
 
   // Charter overview
   const charterBookings = bookings.filter(b => b.kind === 'charter' && b.status !== 'cancelled');
@@ -170,29 +191,46 @@ export function AdminView() {
 
       {/* Tabs */}
       <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)}>
-        <TabsList className="grid grid-cols-7 w-full">
-          <TabsTrigger value="arrivals" className="text-[10px] flex items-center gap-0.5">
+        <TabsList className="grid grid-cols-3 md:grid-cols-11 w-full gap-1 h-auto p-1">
+          <TabsTrigger value="dispatch" className="text-[10px] flex items-center gap-0.5 py-1.5">
+            <Radio className="w-3 h-3" /> Dispatch
+          </TabsTrigger>
+          <TabsTrigger value="arrivals" className="text-[10px] flex items-center gap-0.5 py-1.5">
             <Anchor className="w-3 h-3" /> Arrivals
           </TabsTrigger>
-          <TabsTrigger value="departures" className="text-[10px] flex items-center gap-0.5">
+          <TabsTrigger value="departures" className="text-[10px] flex items-center gap-0.5 py-1.5">
             <Navigation className="w-3 h-3" /> Departs
           </TabsTrigger>
-          <TabsTrigger value="stages" className="text-[10px] flex items-center gap-0.5">
+          <TabsTrigger value="stages" className="text-[10px] flex items-center gap-0.5 py-1.5">
             <MapPin className="w-3 h-3" /> Stages
           </TabsTrigger>
-          <TabsTrigger value="charters" className="text-[10px] flex items-center gap-0.5">
+          <TabsTrigger value="charters" className="text-[10px] flex items-center gap-0.5 py-1.5">
             <Crown className="w-3 h-3" /> Charters
           </TabsTrigger>
-          <TabsTrigger value="autoassign" className="text-[10px] flex items-center gap-0.5">
+          <TabsTrigger value="autoassign" className="text-[10px] flex items-center gap-0.5 py-1.5">
             <Zap className="w-3 h-3" /> Auto
           </TabsTrigger>
-          <TabsTrigger value="revenue" className="text-[10px] flex items-center gap-0.5">
+          <TabsTrigger value="revenue" className="text-[10px] flex items-center gap-0.5 py-1.5">
             <CircleDollarSign className="w-3 h-3" /> Revenue
           </TabsTrigger>
-          <TabsTrigger value="audit" className="text-[10px] flex items-center gap-0.5">
+          <TabsTrigger value="sacco" className="text-[10px] flex items-center gap-0.5 py-1.5">
+            <Building2 className="w-3 h-3" /> Sacco
+          </TabsTrigger>
+          <TabsTrigger value="concierge" className="text-[10px] flex items-center gap-0.5 py-1.5">
+            <Hotel className="w-3 h-3" /> Concierge
+          </TabsTrigger>
+          <TabsTrigger value="audit" className="text-[10px] flex items-center gap-0.5 py-1.5">
             <Shield className="w-3 h-3" /> Audit
           </TabsTrigger>
+          <TabsTrigger value="pricing" className="text-[10px] flex items-center gap-0.5 py-1.5">
+            <CircleDollarSign className="w-3 h-3" /> Pricing
+          </TabsTrigger>
         </TabsList>
+
+        {/* Control room — safety feed + live fleet + train board */}
+        <TabsContent value="dispatch" className="mt-3 space-y-3">
+          <DispatchConsole />
+        </TabsContent>
 
         {/* Arrivals monitoring — the core admin view */}
         <TabsContent value="arrivals" className="mt-3 space-y-3">
@@ -210,6 +248,7 @@ export function AdminView() {
             <p className="text-[11px] text-muted-foreground">
               Each stage's cab allocation and waiting passengers. Coverage gaps are highlighted.
             </p>
+            <CoastalMap waitingCounts={waitingCountsByStage} height="h-64" className="my-2" />
             {stageCoverage.map(({ stage, inboundCabs, outboundCabs, waitingPassengers, bookedPassengers, hasGap, hasCoverage }) => (
               <Card
                 key={stage.id}
@@ -269,8 +308,8 @@ export function AdminView() {
             )}
             {charterBookings.map(b => {
               const cab = cabs.find(c => c.id === b.cabId);
-              const stage = STAGES.find(s => s.id === b.stageId);
-              const train = cab ? TRAINS.find(t => t.id === cab.trainId) : null;
+              const stage = stages.find(s => s.id === b.stageId);
+              const train = cab ? trains.find(t => t.id === cab.trainId) : null;
               return (
                 <Card key={b.id} className="border-violet-300">
                   <CardContent className="p-3 space-y-1.5">
@@ -301,8 +340,8 @@ export function AdminView() {
               <>
                 <div className="pt-2 text-xs font-medium text-muted-foreground">Pending charter requests</div>
                 {charterRequests.filter(r => r.status === 'pending').map(r => {
-                  const stage = STAGES.find(s => s.id === r.stageId);
-                  const train = TRAINS.find(t => t.id === r.trainId);
+                  const stage = stages.find(s => s.id === r.stageId);
+                  const train = trains.find(t => t.id === r.trainId);
                   return (
                     <Card key={r.id} className="border-violet-200 bg-violet-50/30 border-dashed">
                       <CardContent className="p-3">
@@ -337,6 +376,18 @@ export function AdminView() {
 
         <TabsContent value="audit" className="mt-3 space-y-3">
           <AuditLogPanel />
+        </TabsContent>
+
+        <TabsContent value="sacco" className="mt-3 space-y-3">
+          <SaccoPortal />
+        </TabsContent>
+
+        <TabsContent value="concierge" className="mt-3 space-y-3">
+          <ConciergePortal />
+        </TabsContent>
+
+        <TabsContent value="pricing" className="mt-3 space-y-3">
+          <PricingConsole />
         </TabsContent>
       </Tabs>
     </div>
@@ -612,11 +663,20 @@ function ArrivalsMonitoring() {
   const cabs = useFeederStore(s => s.cabs);
   const bookings = useFeederStore(s => s.bookings);
   const requests = useFeederStore(s => s.requests);
-  const [selectedTrainId, setSelectedTrainId] = useState(TRAINS_BY_DIR.outbound[1].id);
+  const stages = useFeederStore(s => s.stages);
+  const trains = useFeederStore(s => s.trains);
+  const trainsByDir = useMemo(() => ({
+    inbound: trains.filter(t => t.direction === 'inbound'),
+    outbound: trains.filter(t => t.direction === 'outbound'),
+  }), [trains]);
 
-  const train = TRAINS.find(t => t.id === selectedTrainId)!;
-  const trainCabs = cabs.filter(c => c.trainId === selectedTrainId && c.direction === 'outbound');
-  const trainRequests = requests.filter(r => r.trainId === selectedTrainId && r.direction === 'outbound');
+  // Default to the second scheduled arrival once the catalog is hydrated.
+  const [selectedTrainId, setSelectedTrainId] = useState<string | null>(null);
+  const effectiveTrainId = selectedTrainId ?? trainsByDir.outbound[1]?.id ?? trainsByDir.outbound[0]?.id;
+
+  const train = trains.find(t => t.id === effectiveTrainId);
+  const trainCabs = cabs.filter(c => c.trainId === effectiveTrainId && c.direction === 'outbound');
+  const trainRequests = requests.filter(r => r.trainId === effectiveTrainId && r.direction === 'outbound');
   const trainBookings = bookings.filter(b =>
     b.status !== 'cancelled' &&
     trainCabs.some(c => c.id === b.cabId),
@@ -624,7 +684,7 @@ function ArrivalsMonitoring() {
 
   // Per-stage breakdown for this arrival
   const stageBreakdown = useMemo(() => {
-    return STAGES.map(stage => {
+    return stages.map(stage => {
       const stageCabs = trainCabs.filter(c => c.stageId === stage.id);
       const stageBookings = trainBookings.filter(b => b.stageId === stage.id);
       const stageRequests = trainRequests.filter(r => r.stageId === stage.id);
@@ -645,13 +705,13 @@ function ArrivalsMonitoring() {
           <Anchor className="w-3.5 h-3.5" /> Monitoring arrivals at
         </div>
         <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
-          {TRAINS_BY_DIR.outbound.map(t => (
+          {trainsByDir.outbound.map(t => (
             <button
               key={t.id}
               onClick={() => setSelectedTrainId(t.id)}
               className={cn(
                 'flex-1 min-w-[110px] text-left px-3 py-2 rounded-xl border transition-all',
-                selectedTrainId === t.id
+                effectiveTrainId === t.id
                   ? 'bg-primary text-primary-foreground border-primary shadow-sm'
                   : 'bg-card hover:bg-accent border-border',
               )}
@@ -769,7 +829,7 @@ function ArrivalsMonitoring() {
         <Card>
           <CardContent className="p-3 space-y-1.5">
             {trainRequests.slice(0, 5).map(r => {
-              const stage = STAGES.find(s => s.id === r.stageId);
+              const stage = stages.find(s => s.id === r.stageId);
               const minutesAgo = Math.max(1, Math.round((Date.now() - r.createdAt) / 60 / 1000));
               return (
                 <div key={r.id} className="flex items-center justify-between text-[11px] py-1 border-b last:border-0">
@@ -817,11 +877,20 @@ function DeparturesMonitoring() {
   const cabs = useFeederStore(s => s.cabs);
   const bookings = useFeederStore(s => s.bookings);
   const requests = useFeederStore(s => s.requests);
-  const [selectedTrainId, setSelectedTrainId] = useState(TRAINS_BY_DIR.inbound[1].id);
+  const stages = useFeederStore(s => s.stages);
+  const trains = useFeederStore(s => s.trains);
+  const trainsByDir = useMemo(() => ({
+    inbound: trains.filter(t => t.direction === 'inbound'),
+    outbound: trains.filter(t => t.direction === 'outbound'),
+  }), [trains]);
 
-  const train = TRAINS.find(t => t.id === selectedTrainId)!;
-  const trainCabs = cabs.filter(c => c.trainId === selectedTrainId && c.direction === 'inbound');
-  const trainRequests = requests.filter(r => r.trainId === selectedTrainId && r.direction === 'inbound');
+  const [selectedTrainId, setSelectedTrainId] = useState<string | null>(null);
+  const effectiveTrainId = selectedTrainId ?? trainsByDir.inbound[1]?.id ?? trainsByDir.inbound[0]?.id;
+
+  const train = trains.find(t => t.id === effectiveTrainId);
+  const trainCabs = cabs.filter(c => c.trainId === effectiveTrainId && c.direction === 'inbound');
+  const trainRequests = requests.filter(r => r.trainId === effectiveTrainId && r.direction === 'inbound');
+  if (!train) return null;
 
   return (
     <div className="space-y-3">
@@ -830,13 +899,13 @@ function DeparturesMonitoring() {
           <Navigation className="w-3.5 h-3.5" /> Monitoring departures for
         </div>
         <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
-          {TRAINS_BY_DIR.inbound.map(t => (
+          {trainsByDir.inbound.map(t => (
             <button
               key={t.id}
               onClick={() => setSelectedTrainId(t.id)}
               className={cn(
                 'flex-1 min-w-[110px] text-left px-3 py-2 rounded-xl border transition-all',
-                selectedTrainId === t.id
+                effectiveTrainId === t.id
                   ? 'bg-primary text-primary-foreground border-primary shadow-sm'
                   : 'bg-card hover:bg-accent border-border',
               )}
@@ -874,7 +943,8 @@ function DeparturesMonitoring() {
           <Car className="w-3.5 h-3.5" /> Cab status
         </h4>
         {trainCabs.map(cab => {
-          const stage = STAGES.find(s => s.id === cab.stageId)!;
+          const stage = stages.find(s => s.id === cab.stageId);
+          if (!stage) return null;
           const fillPct = cab.bookedSeats / cab.capacity;
           return (
             <Card key={cab.id} className={cn(cab.charterLocked && 'border-violet-300')}>
@@ -966,19 +1036,22 @@ function Stat({ label, value, icon, highlight }: {
 function AutoAssignPanel() {
   const cabs = useFeederStore(s => s.cabs);
   const bookings = useFeederStore(s => s.bookings);
+  const stages = useFeederStore(s => s.stages);
+  const trains = useFeederStore(s => s.trains);
   const autoAssign = useFeederStore(s => s.autoAssign);
   const { toast } = useToast();
   const [result, setResult] = useState<{ assigned: number; unassigned: number; details: string[] } | null>(null);
-  const [selectedTrain, setSelectedTrain] = useState(TRAINS_BY_DIR.inbound[1].id);
+  const [selectedTrain, setSelectedTrain] = useState<string | null>(null);
+  const effectiveTrain = selectedTrain ?? trains.find(t => t.direction === 'inbound')?.id;
 
   const unassigned = bookings.filter(b => !b.cabId && b.status !== 'cancelled');
-  const train = TRAINS.find(t => t.id === selectedTrain)!;
-  const trainCabs = cabs.filter(c => c.trainId === selectedTrain && c.status === 'filling' && !c.charterLocked);
+  const train = trains.find(t => t.id === effectiveTrain);
+  const trainCabs = cabs.filter(c => c.trainId === effectiveTrain && c.status === 'filling' && !c.charterLocked);
 
   // Driver fairness metrics
   const driverLoad = useMemo(() => {
     return cabs
-      .filter(c => c.trainId === selectedTrain)
+      .filter(c => c.trainId === effectiveTrain)
       .map(cab => {
         const cabBookings = bookings.filter(b => b.cabId === cab.id && b.status !== 'cancelled');
         const seats = cabBookings.reduce((s, b) => s + b.seatsReserved, 0);
@@ -994,10 +1067,13 @@ function AutoAssignPanel() {
         };
       })
       .sort((a, b) => b.fillPct - a.fillPct);
-  }, [cabs, bookings, selectedTrain]);
+  }, [cabs, bookings, effectiveTrain]);
+
+  if (!train) return null;
 
   function handleAutoAssign() {
-    const res = autoAssign(selectedTrain);
+    if (!effectiveTrain) return;
+    const res = autoAssign(effectiveTrain);
     setResult(res);
     toast({
       title: `Auto-assignment complete`,
@@ -1042,13 +1118,13 @@ function AutoAssignPanel() {
           <TrainIcon className="w-3.5 h-3.5" /> Run auto-assignment for
         </div>
         <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
-          {TRAINS.map(t => (
+          {trains.map(t => (
             <button
               key={t.id}
               onClick={() => { setSelectedTrain(t.id); setResult(null); }}
               className={cn(
                 'flex-1 min-w-[120px] text-left px-3 py-2 rounded-xl border transition-all',
-                selectedTrain === t.id
+                effectiveTrain === t.id
                   ? 'bg-primary text-primary-foreground border-primary shadow-sm'
                   : 'bg-card hover:bg-accent border-border',
               )}
@@ -1080,7 +1156,7 @@ function AutoAssignPanel() {
             </div>
           )}
           {unassigned.map(b => {
-            const stage = STAGES.find(s => s.id === b.stageId);
+            const stage = stages.find(s => s.id === b.stageId);
             return (
               <div key={b.id} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-secondary/40 text-xs">
                 <div className="min-w-0 flex-1">

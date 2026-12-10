@@ -34,19 +34,19 @@ export function SplashScreen({ onDone }: { onDone: () => void }) {
 
       {/* Logo with bounce-in animation */}
       <div className="msafiri-splash-in relative z-10 flex flex-col items-center">
-        <div className="w-28 h-28 rounded-3xl overflow-hidden shadow-2xl mb-6"
-             style={{ boxShadow: '0 0 60px oklch(0.67 0.19 42 / 0.4)' }}>
-          <img src="/msafiri-logo.png" alt="msafiri" className="w-full h-full object-cover" />
+        <div className="w-28 h-28 rounded-3xl overflow-hidden shadow-2xl mb-6 bg-white p-1"
+             style={{ boxShadow: '0 0 60px rgba(0, 135, 90, 0.4)' }}>
+          <img src="/mireli-logo.png" alt="Mireli" className="w-full h-full object-contain" />
         </div>
 
         {/* Wordmark */}
         <h1 className="text-4xl font-bold tracking-tight text-white mb-2">
-          msafiri
+          Mireli
         </h1>
 
         {/* Tagline */}
-        <p className="text-sm text-white/60 tracking-[0.3em] uppercase">
-          Ride · Connect · Journey
+        <p className="text-sm text-white/70 tracking-[0.25em] uppercase font-medium">
+          SGR Feeder Cabs & Shuttles
         </p>
       </div>
 

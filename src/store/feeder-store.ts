@@ -1,21 +1,9 @@
 'use client';
 
 import { create } from 'zustand';
-import type { Booking, Cab, PickupRequest, Settings, BookingKind, PickupKind, Payment, Receipt, Rating } from '@/lib/feeder/types';
-import {
-  DRIVER_STATS,
-  SEED_BOOKINGS,
-  SEED_UNASSIGNED,
-  SEED_CABS,
-  SEED_REQUESTS,
-  SETTINGS,
-  STAGES,
-  TRAINS,
-  ACTIVE_DRIVER_ID,
-  todayStr,
-} from '@/lib/feeder/seed';
+import type { Booking, Cab, PickupRequest, Settings, BookingKind, PickupKind, Payment, Receipt, Rating, Stage, Train, DriverStats } from '@/lib/feeder/types';
+import { DEFAULT_SETTINGS, todayStr } from '@/lib/feeder/reference';
 import { computeTripTiming, nudgeFare, computeFare, canDriverAcceptCharter } from '@/lib/feeder/calc';
-import { computeDriverPosition } from '@/lib/feeder/gps';
 import { createSession, permissionsForRoles, detectRolesFromIdentifier } from '@/lib/feeder/rbac';
 import {
   recordFailedAttempt, isRateLimited, clearAttempts,
@@ -27,6 +15,7 @@ import {
   type AuditEntry,
 } from '@/lib/feeder/security';
 import type { Session, DriverPosition, Permission } from '@/lib/feeder/types';
+import type { Locale } from '@/lib/feeder/translations';
 
 export type Role = 'passenger' | 'driver' | 'admin';
 export type PassengerDirection = 'inbound' | 'outbound';
@@ -41,8 +30,13 @@ interface FeederState {
   sessionExpiresAt: number | null;  // epoch ms when session times out
   auditLog: AuditEntry[];
   // GPS tracking
-  driverPositions: Record<string, DriverPosition>;  // cabId → live position
-  // Core data
+  // Core data — hydrated from the server (the DB is the only source; there is
+  // no client-side seed fleet). Until `hydrated` is true the collections are
+  // empty and views render their loading states.
+  stages: Stage[];
+  trains: Train[];
+  hydrated: boolean;
+  hydrateFromServer: () => Promise<void>;
   settings: Settings;
   cabs: Cab[];
   bookings: Booking[];
@@ -59,11 +53,15 @@ interface FeederState {
   seatsRequested: number;          // how many seats the passenger wants (pooled only)
   // Driver view state
   activeDriverCabId: string;
-  driverStats: typeof DRIVER_STATS;
+  driverStats: DriverStats;
   // Payment state
   payments: Payment[];
   receipts: Receipt[];
   ratings: Rating[];
+
+  // Localization state
+  locale: Locale;
+  setLocale: (l: Locale) => void;
 
   // Actions
   setRole: (r: Role) => void;
@@ -80,10 +78,6 @@ interface FeederState {
   refreshSession: () => void;
   logAction: (action: string, entityType: string, entityId?: string, metadata?: Record<string, unknown>) => void;
   getAuditLog: (limit?: number) => AuditEntry[];
-  // GPS actions
-  updateDriverPosition: (cabId: string) => void;
-  startGpsSimulation: (cabId: string) => void;
-  stopGpsSimulation: () => void;
   setPassengerDirection: (d: PassengerDirection) => void;
   setSelectedDate: (d: string) => void;
   setSelectedTrainId: (id: string) => void;
@@ -115,8 +109,8 @@ interface FeederState {
 
   // Selectors
   getCab: (id: string) => Cab | undefined;
-  getStage: (id: string) => typeof STAGES[0] | undefined;
-  getTrain: (id: string) => typeof TRAINS[0] | undefined;
+  getStage: (id: string) => Stage | undefined;
+  getTrain: (id: string) => Train | undefined;
   getCabsForTrain: (trainId: string) => Cab[];
   getCabsForStage: (stageId: string, direction: Direction) => Cab[];
   getBookingsForCab: (cabId: string) => Booking[];
@@ -127,21 +121,63 @@ interface FeederState {
 
 type Direction = 'inbound' | 'outbound';
 
+type StageShape = {
+  id: string;
+  name: string;
+  area: string;
+  coast: string;
+  travelMin: number;
+  peakAdjustMin: number;
+  landmark: string | null;
+  lat: number;
+  lng: number;
+};
+
+type TrainShape = {
+  id: string;
+  code: string;
+  time: string;
+  direction: string;
+  origin: string;
+  destination: string;
+};
+
+type VehicleShape = {
+  id: string;
+  plateNumber: string;
+  cabType: string;
+  capacity: number;
+  stageId: string;
+  trainId: string;            // /api/cabs maps Vehicle.trainScheduleId → trainId
+  direction: string;
+  bookedSeats: number;
+  status: string;
+  baseFare: number;
+  currentFare: number;
+  charterLocked: boolean;
+  driverProfile?: { rating: number; user?: { name: string } } | null;
+};
+
 let bookingCounter = 100;
-let gpsInterval: ReturnType<typeof setInterval> | null = null;
 
 export const useFeederStore = create<FeederState>((set, get) => ({
+  // Server-authoritative auth: start signed out. The LoginScreen drives a real
+  // OTP → NextAuth flow; `login()` mirrors the verified session for the UI.
   session: null,
   role: 'passenger',
   loginAttempts: { remaining: 5, locked: false, lockoutMs: 0 },
   needs2FA: false,
   sessionExpiresAt: null,
   auditLog: [],
-  driverPositions: {},
-  settings: SETTINGS,
-  cabs: SEED_CABS,
-  bookings: [...SEED_BOOKINGS, ...SEED_UNASSIGNED],
-  requests: SEED_REQUESTS,
+  // Client display defaults; the server's AppSettings row is authoritative and
+  // replaces these on hydration. No booking decision is made client-side.
+  settings: DEFAULT_SETTINGS,
+  stages: [],
+  trains: [],
+  hydrated: false,
+  cabs: [],
+  bookings: [],
+  requests: [],
   passengerDirection: 'inbound',
   selectedDate: todayStr(),
   selectedTrainId: 't-dep-2',
@@ -150,11 +186,100 @@ export const useFeederStore = create<FeederState>((set, get) => ({
   offStageDistanceKm: 0,
   bookingKind: 'pooled',
   seatsRequested: 1,
-  activeDriverCabId: ACTIVE_DRIVER_ID,
-  driverStats: DRIVER_STATS,
+  activeDriverCabId: '',
+  driverStats: {
+    todayEarningsKSh: 0,
+    tripsCompleted: 0,
+    seatsFilled: 0,
+    seatsOffered: 0,
+    chartersCompleted: 0,
+    rating: 0,
+  },
   payments: [],
   receipts: [],
   ratings: [],
+  locale: 'en',
+  setLocale: (l) => set({ locale: l }),
+
+  hydrateFromServer: async () => {
+    try {
+      const [stagesRes, trainsRes, cabsRes, settingsRes] = await Promise.all([
+        fetch('/api/stages'),
+        fetch('/api/trains'),
+        fetch('/api/cabs'),
+        fetch('/api/bookings/settings'),
+      ]);
+
+      if (!stagesRes.ok || !trainsRes.ok || !cabsRes.ok) {
+        throw new Error(`Reference data unavailable (${stagesRes.status}/${trainsRes.status}/${cabsRes.status})`);
+      }
+
+      const stagesData = await stagesRes.json();
+      const trainsData = await trainsRes.json();
+      const cabsData = await cabsRes.json();
+
+      // /api/stages and /api/cabs return Prisma rows; project them into the
+      // client domain shapes.
+      const stages: Stage[] = (stagesData.stages ?? []).map((s: StageShape) => ({
+        id: s.id,
+        name: s.name,
+        area: s.area,
+        coast: (s.coast === 'north' ? 'north' : 'south') as Stage['coast'],
+        travelMin: s.travelMin,
+        peakAdjustMin: s.peakAdjustMin,
+        landmark: s.landmark ?? undefined,
+        lat: s.lat,
+        lng: s.lng,
+      }));
+
+      const trains: Train[] = (trainsData.trains ?? []).map((t: TrainShape) => ({
+        id: t.id,
+        code: t.code,
+        time: t.time,
+        direction: (t.direction === 'outbound' ? 'outbound' : 'inbound') as Train['direction'],
+        origin: t.origin,
+        destination: t.destination,
+      }));
+
+      const cabs: Cab[] = (cabsData.cabs ?? []).map((v: VehicleShape) => ({
+        id: v.id,
+        driverName: v.driverProfile?.user?.name ?? 'Driver',
+        driverRating: v.driverProfile?.rating ?? 4.8,
+        plateNumber: v.plateNumber,
+        cabType: v.cabType as Cab['cabType'],
+        capacity: v.capacity,
+        stageId: v.stageId,
+        trainId: v.trainId,
+        direction: (v.direction === 'outbound' ? 'outbound' : 'inbound') as Cab['direction'],
+        bookedSeats: v.bookedSeats,
+        status: v.status as Cab['status'],
+        baseFare: v.baseFare,
+        currentFare: v.currentFare,
+        charterLocked: v.charterLocked,
+      }));
+
+      set({
+        stages,
+        trains,
+        cabs,
+        settings: settingsRes.ok ? ((await settingsRes.json()).settings as Settings) : get().settings,
+      });
+
+      // Keep the driver view pointed at a real cab when the session is a
+      // driver; empty string means "no cab" for passengers/admins.
+      const session = get().session;
+      if (session?.driverProfileId) {
+        const cab = get().cabs.find(c => c.id === session.driverProfileId);
+        set({ activeDriverCabId: cab?.id ?? '' });
+      }
+
+      set({ hydrated: true });
+    } catch (err) {
+      console.error('Hydrate from server failed:', err);
+      set({ hydrated: true }); // fail visible rather than infinite skeleton
+      throw err;
+    }
+  },
 
   setRole: (r) => {
     // Switch active role if the session supports it (multi-role accounts)
@@ -241,11 +366,7 @@ export const useFeederStore = create<FeederState>((set, get) => ({
         entityId: session.userId,
       });
     }
-    if (gpsInterval) {
-      clearInterval(gpsInterval);
-      gpsInterval = null;
-    }
-    set({ session: null, role: 'passenger', driverPositions: {}, sessionExpiresAt: null, needs2FA: false, auditLog: getAuditLog(50) });
+    set({ session: null, role: 'passenger', sessionExpiresAt: null, needs2FA: false, auditLog: getAuditLog(50) });
   },
 
   switchRole: (r) => {
@@ -313,49 +434,6 @@ export const useFeederStore = create<FeederState>((set, get) => ({
 
   getAuditLog: (limit = 50) => getAuditLog(limit),
 
-  // ━━ GPS actions ━━
-  updateDriverPosition: (cabId) => {
-    const cab = get().cabs.find(c => c.id === cabId);
-    if (!cab) return;
-    const stage = STAGES.find(s => s.id === cab.stageId);
-    if (!stage) return;
-
-    const currentPos = get().driverPositions[cabId];
-    const currentProgress = currentPos?.routeProgress ?? 0;
-
-    // Advance progress by a small increment (simulates 15s of driving)
-    const increment = 0.02 + Math.random() * 0.01;
-    const newProgress = Math.min(0.95, currentProgress + increment); // cap at 95% so it never "arrives" in sim
-
-    const newPos = computeDriverPosition(cabId, stage, cab.direction, newProgress);
-    set({
-      driverPositions: { ...get().driverPositions, [cabId]: newPos },
-    });
-  },
-
-  startGpsSimulation: (cabId) => {
-    // Stop any existing simulation
-    if (gpsInterval) clearInterval(gpsInterval);
-    // Initialize position at progress 0
-    const cab = get().cabs.find(c => c.id === cabId);
-    if (!cab) return;
-    const stage = STAGES.find(s => s.id === cab.stageId);
-    if (!stage) return;
-    const initialPos = computeDriverPosition(cabId, stage, cab.direction, 0);
-    set({ driverPositions: { ...get().driverPositions, [cabId]: initialPos } });
-    // Update every 3 seconds (prototype speed; production would be 15s)
-    gpsInterval = setInterval(() => {
-      get().updateDriverPosition(cabId);
-    }, 3000);
-  },
-
-  stopGpsSimulation: () => {
-    if (gpsInterval) {
-      clearInterval(gpsInterval);
-      gpsInterval = null;
-    }
-  },
-
   setPassengerDirection: (d) => {
     const trainId = d === 'inbound' ? 't-dep-2' : 't-arr-2';
     set({ passengerDirection: d, selectedTrainId: trainId, selectedStageId: null });
@@ -381,7 +459,8 @@ export const useFeederStore = create<FeederState>((set, get) => ({
     const cleanPickup = sanitizeInput(pickupPoint);
     if (!cleanName || cleanName.length < 2) return null;
 
-    const stage = STAGES.find(s => s.id === cab.stageId)!;
+    const stage = get().stages.find(s => s.id === cab.stageId);
+    if (!stage) return null;
     const fare = computeFare({
       settings: state.settings,
       pickupKind: state.pickupKind,
@@ -390,6 +469,7 @@ export const useFeederStore = create<FeederState>((set, get) => ({
       capacity: cab.capacity,
     });
 
+    const boardingPin = Math.floor(1000 + Math.random() * 9000).toString();
     const bookingId = `b-${++bookingCounter}`;
     const newBooking: Booking = {
       id: bookingId,
@@ -405,6 +485,7 @@ export const useFeederStore = create<FeederState>((set, get) => ({
       kind: 'pooled',
       seatsReserved: seatsRequested,
       farePaid: fare.perSeat * seatsRequested,
+      boardingPin,
       createdAt: Date.now(),
       isMine: true,
     };
@@ -416,13 +497,53 @@ export const useFeederStore = create<FeederState>((set, get) => ({
       ),
     });
 
+    // Server sync: the API is authoritative (it recomputes the fare and seat
+    // state in a transaction). Swap the optimistic record for the server's
+    // canonical one; keep the optimistic copy if the API is unreachable.
+    if (typeof window !== 'undefined') {
+      void fetch('/api/bookings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cabId,
+          passengerName: cleanName,
+          pickupPoint: cleanPickup,
+          pickupKind: state.pickupKind,
+          offStageDistanceKm: state.pickupKind === 'off-stage' ? state.offStageDistanceKm : undefined,
+          hasTicket,
+          kind: 'pooled',
+          seatsRequested,
+        }),
+      })
+        .then(async res => {
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data?.booking?.id) {
+            set(s => ({
+              bookings: s.bookings.map(b =>
+                b.id === bookingId
+                  ? {
+                      ...b,
+                      id: data.booking.id,
+                      farePaid: data.booking.farePaid ?? b.farePaid,
+                      boardingPin: data.booking.boardingPin ?? b.boardingPin,
+                    }
+                  : b,
+              ),
+            }));
+          }
+        })
+        .catch(() => undefined);
+    }
+
     // Audit log
-    get().logAction('booking.create', 'booking', bookingId, { cabId, seats: seatsRequested, fare: fare.perSeat * seatsRequested });
+    get().logAction('booking.create', 'booking', bookingId, { cabId, seats: seatsRequested, fare: fare.perSeat * seatsRequested, boardingPin });
 
     // Recompute fare nudge after booking
     const updated = get().cabs.find(c => c.id === cabId);
     if (updated) {
-      const train = TRAINS.find(t => t.id === updated.trainId)!;
+      const train = get().trains.find(t => t.id === updated.trainId);
+      if (!train) return bookingId;
       const timing = computeTripTiming(updated, stage, train, state.settings, hasTicket, undefined, get().selectedDate);
       const newFare = nudgeFare(updated, timing, state.settings);
       if (newFare !== updated.currentFare) {
@@ -458,6 +579,7 @@ export const useFeederStore = create<FeederState>((set, get) => ({
       capacity: cab.capacity,
     });
 
+    const boardingPin = Math.floor(1000 + Math.random() * 9000).toString();
     const bookingId = `b-${++bookingCounter}`;
     const newBooking: Booking = {
       id: bookingId,
@@ -473,6 +595,7 @@ export const useFeederStore = create<FeederState>((set, get) => ({
       kind: 'charter',
       seatsReserved: cab.capacity,
       farePaid: fare.total,
+      boardingPin,
       createdAt: Date.now(),
       isMine: true,
     };
@@ -485,8 +608,45 @@ export const useFeederStore = create<FeederState>((set, get) => ({
           : c,
       ),
     });
+
+    // Server sync (authoritative) — same swap-in pattern as pooled bookings.
+    if (typeof window !== 'undefined') {
+      void fetch('/api/bookings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cabId,
+          passengerName: cleanName,
+          pickupPoint: cleanPickup,
+          pickupKind: state.pickupKind,
+          offStageDistanceKm: state.pickupKind === 'off-stage' ? state.offStageDistanceKm : undefined,
+          hasTicket,
+          kind: 'charter',
+        }),
+      })
+        .then(async res => {
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data?.booking?.id) {
+            set(s => ({
+              bookings: s.bookings.map(b =>
+                b.id === bookingId
+                  ? {
+                      ...b,
+                      id: data.booking.id,
+                      farePaid: data.booking.farePaid ?? b.farePaid,
+                      boardingPin: data.booking.boardingPin ?? b.boardingPin,
+                    }
+                  : b,
+              ),
+            }));
+          }
+        })
+        .catch(() => undefined);
+    }
+
     // Audit log
-    get().logAction('booking.create.charter', 'booking', bookingId, { cabId, seats: cab.capacity, fare: fare.total });
+    get().logAction('booking.create.charter', 'booking', bookingId, { cabId, seats: cab.capacity, fare: fare.total, boardingPin });
     return bookingId;
   },
 
@@ -703,8 +863,8 @@ export const useFeederStore = create<FeederState>((set, get) => ({
     const booking = state.bookings.find(b => b.id === payment.bookingId);
     if (!booking) return null;
     const cab = booking.cabId ? state.cabs.find(c => c.id === booking.cabId) : undefined;
-    const stage = booking.stageId ? STAGES.find(s => s.id === booking.stageId) : undefined;
-    const train = cab ? TRAINS.find(t => t.id === cab.trainId) : undefined;
+    const stage = booking.stageId ? get().stages.find(s => s.id === booking.stageId) : undefined;
+    const train = cab ? get().trains.find(t => t.id === cab.trainId) : undefined;
 
     // Generate M-Pesa transaction ID (format: 4 letters + 6 alphanumeric)
     const txnId = Array.from({ length: 4 }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[Math.floor(Math.random() * 26)]).join('') +
@@ -809,7 +969,7 @@ export const useFeederStore = create<FeederState>((set, get) => ({
 
   autoAssign: (trainId) => {
     const state = get();
-    const train = TRAINS.find(t => t.id === trainId);
+    const train = state.trains.find(t => t.id === trainId);
     if (!train) return { assigned: 0, unassigned: 0, details: ['Train not found'] };
 
     // Gather unassigned bookings for this train (matching direction)
@@ -920,8 +1080,8 @@ export const useFeederStore = create<FeederState>((set, get) => ({
   },
 
   getCab: (id) => get().cabs.find(c => c.id === id),
-  getStage: (id) => STAGES.find(s => s.id === id),
-  getTrain: (id) => TRAINS.find(t => t.id === id),
+  getStage: (id) => get().stages.find(s => s.id === id),
+  getTrain: (id) => get().trains.find(t => t.id === id),
   getCabsForTrain: (trainId) => get().cabs.filter(c => c.trainId === trainId && c.direction === 'inbound'),
   getCabsForStage: (stageId, direction) =>
     get().cabs.filter(c => c.stageId === stageId && c.direction === direction),
@@ -956,3 +1116,8 @@ export const useFeederStore = create<FeederState>((set, get) => ({
     return reqCount;
   },
 }));
+
+// Dev debug handle: inspect live store state from the console.
+if (typeof window !== 'undefined') {
+  (window as unknown as Record<string, unknown>).__msafiriStore = useFeederStore;
+}

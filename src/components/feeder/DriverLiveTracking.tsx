@@ -1,11 +1,10 @@
 'use client';
 
-import { useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { useFeederStore } from '@/store/feeder-store';
-import { STAGES, TRAINS } from '@/lib/feeder/seed';
 import { computeETA, fmtETA, fmtDistance } from '@/lib/feeder/gps';
+import { useTripTelemetry } from '@/hooks/use-trip-telemetry';
 import {
   MapPin,
   Users,
@@ -14,29 +13,35 @@ import {
   Radio,
   ArrowRight,
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
 
-export function DriverLiveTracking({ cabId }: { cabId: string }) {
+export function DriverLiveTracking({
+  cabId,
+  broadcasting,
+}: {
+  cabId: string;
+  /** Whether this device is actively POSTing real GPS fixes to the ingestion endpoint. */
+  broadcasting?: boolean;
+}) {
   const cabs = useFeederStore(s => s.cabs);
   const bookings = useFeederStore(s => s.bookings);
-  const driverPositions = useFeederStore(s => s.driverPositions);
-  const startGpsSimulation = useFeederStore(s => s.startGpsSimulation);
+
+  const { telemetry, isConnected, isServerLive } = useTripTelemetry(cabId);
 
   const cab = cabs.find(c => c.id === cabId);
-  const driverPos = cabId ? driverPositions[cabId] : undefined;
+  const isEnRoute = cab?.status === 'departed';
 
-  // Start GPS simulation when cab departs (must be before any early return)
-  useEffect(() => {
-    if (cab && cab.status === 'departed' && !driverPos) {
-      startGpsSimulation(cabId);
-    }
-  }, [cab, cabId, driverPos, startGpsSimulation]);
+  // There is deliberately NO simulated fallback here: the only position source
+  // is the driver's own device broadcasting to /api/drivers/location. Without
+  // it the UI says so honestly instead of inventing movement.
+
+  const stages = useFeederStore(s => s.stages);
+  const trains = useFeederStore(s => s.trains);
 
   if (!cab) return null;
 
-  const stage = STAGES.find(s => s.id === cab.stageId)!;
-  const train = TRAINS.find(t => t.id === cab.trainId)!;
-  const isEnRoute = !!driverPos && cab.status === 'departed';
+  const stage = stages.find(s => s.id === cab.stageId);
+  const train = trains.find(t => t.id === cab.trainId);
+  if (!stage || !train) return null;
 
   // Get all passengers waiting at this cab's stage (or assigned to this cab)
   const myBookings = bookings.filter(b => b.cabId === cabId && b.status !== 'cancelled');
@@ -75,7 +80,7 @@ export function DriverLiveTracking({ cabId }: { cabId: string }) {
           </div>
           <div className="space-y-1.5 max-h-48 overflow-y-auto">
             {myBookings.map(b => {
-              const pStage = STAGES.find(s => s.id === b.stageId);
+              const pStage = stages.find(s => s.id === b.stageId);
               return (
                 <div key={b.id} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-card border text-xs">
                   <div className="flex items-center gap-2 min-w-0">
@@ -106,12 +111,37 @@ export function DriverLiveTracking({ cabId }: { cabId: string }) {
           </div>
           <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground pt-1">
             <Radio className="w-3 h-3" />
-            GPS tracking starts when you depart
+            Your GPS is live while you're online — dispatch sees your position
           </div>
         </CardContent>
       </Card>
     );
   }
+
+  // Normalize the server stream frame into one display shape. Idle heartbeats
+  // (GPS dropped) carry null coords and are shown as stale, never fabricated.
+  const pos = telemetry
+    ? {
+        lat: telemetry.lat ?? 0,
+        lng: telemetry.lng ?? 0,
+        progress: telemetry.progress ?? 0,
+        speedKmh: telemetry.speedKmh,
+        status: telemetry.status,
+        timestamp: telemetry.timestamp,
+      }
+    : null;
+  const showMap = !!pos && pos.status !== 'idle';
+
+  /** Build a DriverPosition for computeETA from the normalized display shape. */
+  const toDriverPosition = (p: NonNullable<typeof pos>): import('@/lib/feeder/types').DriverPosition => ({
+    cabId,
+    lat: p.lat,
+    lng: p.lng,
+    heading: 0,
+    speedKmh: p.speedKmh ?? 0,
+    recordedAt: p.timestamp,
+    routeProgress: p.progress,
+  });
 
   // En-route view — live GPS map showing cab position and approaching stages
   return (
@@ -122,61 +152,75 @@ export function DriverLiveTracking({ cabId }: { cabId: string }) {
             <Navigation className="w-4 h-4 text-primary msafiri-live-dot" /> Live tracking
           </span>
           <span className="text-[10px] text-muted-foreground font-normal">
-            {Math.round(driverPos.speedKmh)} km/h
+            {pos?.speedKmh != null ? `${Math.round(pos.speedKmh)} km/h` : ''}
           </span>
         </CardTitle>
       </CardHeader>
       <CardContent className="p-3 space-y-3">
-        {/* Simulated map */}
-        <div className="relative h-32 rounded-xl bg-gradient-to-br from-primary/5 to-accent/10 border overflow-hidden">
-          {/* Route line */}
-          <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 100" preserveAspectRatio="none">
-            <line
-              x1="10" y1="80" x2="90" y2="20"
-              stroke="oklch(0.28 0.07 258)"
-              strokeWidth="0.8"
-              strokeDasharray="2 2"
-              opacity="0.4"
-            />
-          </svg>
-          {/* Stage marker (passenger waiting) */}
-          <div className="absolute bottom-3 left-3 flex flex-col items-center">
-            <div className="w-3 h-3 rounded-full bg-accent ring-2 ring-accent/30 msafiri-live-dot" />
-            <span className="text-[8px] mt-0.5 text-muted-foreground max-w-[60px] truncate">{stage.name}</span>
-          </div>
-          {/* Cab marker (current position) */}
-          <div
-            className="absolute transition-all duration-1000 ease-linear"
-            style={{
-              left: `${10 + driverPos.routeProgress * 80}%`,
-              top: `${80 - driverPos.routeProgress * 60}%`,
-            }}
-          >
-            <div className="w-7 h-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow-lg">
-              <Car className="w-3.5 h-3.5" />
+        {showMap ? (
+          <>
+            {/* Simulated map */}
+            <div className="relative h-32 rounded-xl bg-gradient-to-br from-primary/5 to-accent/10 border overflow-hidden">
+              {/* Route line */}
+              <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 100" preserveAspectRatio="none">
+                <line
+                  x1="10" y1="80" x2="90" y2="20"
+                  stroke="oklch(0.28 0.07 258)"
+                  strokeWidth="0.8"
+                  strokeDasharray="2 2"
+                  opacity="0.4"
+                />
+              </svg>
+              {/* Stage marker (passenger waiting) */}
+              <div className="absolute bottom-3 left-3 flex flex-col items-center">
+                <div className="w-3 h-3 rounded-full bg-accent ring-2 ring-accent/30 msafiri-live-dot" />
+                <span className="text-[8px] mt-0.5 text-muted-foreground max-w-[60px] truncate">{stage.name}</span>
+              </div>
+              {/* Cab marker (current position) */}
+              <div
+                className="absolute transition-all duration-1000 ease-linear"
+                style={{
+                  left: `${10 + pos.progress * 80}%`,
+                  top: `${80 - pos.progress * 60}%`,
+                }}
+              >
+                <div className="w-7 h-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow-lg">
+                  <Car className="w-3.5 h-3.5" />
+                </div>
+              </div>
+              {/* Terminus marker */}
+              <div className="absolute top-3 right-3 flex flex-col items-center">
+                <div className="w-3 h-3 rounded-full bg-primary ring-2 ring-primary/30" />
+                <span className="text-[8px] mt-0.5 text-muted-foreground">Terminus</span>
+              </div>
+            </div>
+
+            {/* Progress bar */}
+            <div>
+              <div className="flex items-center justify-between text-[10px] text-muted-foreground mb-1">
+                <span>{cab.direction === 'inbound' ? stage.name : 'Terminus'}</span>
+                <span>{Math.round(pos.progress * 100)}%</span>
+                <span>{cab.direction === 'inbound' ? 'Terminus' : stage.name}</span>
+              </div>
+              <div className="h-1.5 bg-muted rounded-full overflow-hidden">
+                <div
+                  className="h-full msafiri-accent-bar transition-all duration-1000 ease-linear"
+                  style={{ width: `${pos.progress * 100}%` }}
+                />
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="rounded-xl border border-dashed p-4 text-center text-xs text-muted-foreground space-y-1">
+            <Radio className="w-4 h-4 mx-auto opacity-60" />
+            <div className="font-medium text-foreground">Waiting for GPS signal…</div>
+            <div>
+              {broadcasting
+                ? 'Your phone is streaming — the map fills in as fixes arrive'
+                : 'No live position — check that location access is enabled for Mireli'}
             </div>
           </div>
-          {/* Terminus marker */}
-          <div className="absolute top-3 right-3 flex flex-col items-center">
-            <div className="w-3 h-3 rounded-full bg-primary ring-2 ring-primary/30" />
-            <span className="text-[8px] mt-0.5 text-muted-foreground">Terminus</span>
-          </div>
-        </div>
-
-        {/* Progress bar */}
-        <div>
-          <div className="flex items-center justify-between text-[10px] text-muted-foreground mb-1">
-            <span>{cab.direction === 'inbound' ? stage.name : 'Terminus'}</span>
-            <span>{Math.round(driverPos.routeProgress * 100)}%</span>
-            <span>{cab.direction === 'inbound' ? 'Terminus' : stage.name}</span>
-          </div>
-          <div className="h-1.5 bg-muted rounded-full overflow-hidden">
-            <div
-              className="h-full msafiri-accent-bar transition-all duration-1000 ease-linear"
-              style={{ width: `${driverPos.routeProgress * 100}%` }}
-            />
-          </div>
-        </div>
+        )}
 
         {/* Passengers waiting at destination stage */}
         {stageGroups.size > 0 && (
@@ -185,8 +229,11 @@ export function DriverLiveTracking({ cabId }: { cabId: string }) {
               {cab.direction === 'inbound' ? 'Picking up at' : 'Dropping off at'}
             </div>
             {Array.from(stageGroups.entries()).map(([sid, pax]) => {
-              const pStage = STAGES.find(s => s.id === sid);
-              const eta = computeETA(driverPos, pStage || stage, stage.travelMin);
+              const pStage = stages.find(s => s.id === sid);
+              const eta =
+                pos && pos.status !== 'idle'
+                  ? computeETA(toDriverPosition(pos), pStage || stage, stage.travelMin)
+                  : null;
               return (
                 <div key={sid} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-secondary/40 text-xs">
                   <div className="min-w-0 flex-1">
@@ -196,8 +243,14 @@ export function DriverLiveTracking({ cabId }: { cabId: string }) {
                     </div>
                   </div>
                   <div className="text-right shrink-0">
-                    <div className="font-bold text-primary tabular-nums">{fmtETA(eta.etaMin)}</div>
-                    <div className="text-[10px] text-muted-foreground">{fmtDistance(eta.distanceKm)}</div>
+                    {eta ? (
+                      <>
+                        <div className="font-bold text-primary tabular-nums">{fmtETA(eta.etaMin)}</div>
+                        <div className="text-[10px] text-muted-foreground">{fmtDistance(eta.distanceKm)}</div>
+                      </>
+                    ) : (
+                      <div className="text-[10px] text-muted-foreground">—</div>
+                    )}
                   </div>
                 </div>
               );
@@ -205,9 +258,16 @@ export function DriverLiveTracking({ cabId }: { cabId: string }) {
           </div>
         )}
 
-        <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-          <Radio className="w-3 h-3 msafiri-live-dot" />
-          Live GPS · updates every 3s (prototype) · 15s in production
+        <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+          <span className="flex items-center gap-1.5">
+            <Radio className="w-3 h-3 msafiri-live-dot" />
+            {isServerLive
+              ? 'Live GPS · your device is the position source'
+              : isConnected
+                ? 'Live stream connected — awaiting GPS'
+                : 'Connecting to live stream…'}
+          </span>
+          <span>{isServerLive ? 'DEVICE GPS' : 'NO FIX'}</span>
         </div>
       </CardContent>
     </Card>

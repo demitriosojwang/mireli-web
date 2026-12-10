@@ -29,15 +29,42 @@ import {
   Lock,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { t } from '@/lib/feeder/translations';
 
-export function FeederApp() {
+interface FeederAppProps {
+  initialRole?: 'passenger' | 'driver' | 'admin';
+  skipSplash?: boolean;
+}
+
+export function FeederApp({ initialRole, skipSplash = false }: FeederAppProps = {}) {
   const role = useFeederStore(s => s.role);
-  const session = useFeederStore(s => s.session);
   const setRole = useFeederStore(s => s.setRole);
   const logout = useFeederStore(s => s.logout);
+  const locale = useFeederStore(s => s.locale);
+  const setLocale = useFeederStore(s => s.setLocale);
   const checkSessionExpiry = useFeederStore(s => s.checkSessionExpiry);
-  const [showSplash, setShowSplash] = useState(true);
+  const [showSplash, setShowSplash] = useState(!skipSplash);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const hydrateFromServer = useFeederStore(s => s.hydrateFromServer);
+  const hydrated = useFeederStore(s => s.hydrated);
+  const session = useFeederStore(s => s.session);
+
+  // Load the canonical catalogs (stages/trains/cabs/settings) from the DB —
+  // the client store boots empty. Re-run when a session appears so the
+  // driver view can resolve activeDriverCabId from the fresh session.
+  useEffect(() => {
+    void hydrateFromServer().catch(() => undefined);
+  }, [hydrateFromServer, session?.userId]);
+
+  // While the catalogs load, paint the shell instead of role screens with
+  // empty data.
+  const catalogsLoading = !hydrated;
+
+  useEffect(() => {
+    if (initialRole) {
+      setRole(initialRole);
+    }
+  }, [initialRole, setRole]);
 
   // Check session expiry every 30 seconds
   useEffect(() => {
@@ -53,25 +80,37 @@ export function FeederApp() {
     return <LoginScreen />;
   }
 
+  // Catalogs still loading — show a light shell instead of empty role screens.
+  if (catalogsLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <div className="flex flex-col items-center gap-3">
+          <img src="/mireli-logo.png" alt="Mireli" className="w-14 h-14 rounded-2xl bg-white p-1 shadow animate-pulse" />
+          <div className="text-xs text-muted-foreground">Loading live fleet data…</div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-background">
       {/* Splash screen — shows on launch */}
       {showSplash && <SplashScreen onDone={() => setShowSplash(false)} />}
 
-      {/* Top bar */}
-      <header className="sticky top-0 z-30 bg-background/90 backdrop-blur-md supports-[backdrop-filter]:bg-background/75 border-b border-border/60">
+      {/* Top bar — iOS Frosted Translucent Header */}
+      <header className="sticky top-0 z-30 bg-[#F2F2F7]/85 dark:bg-[#000000]/85 backdrop-blur-xl supports-[backdrop-filter]:bg-[#F2F2F7]/80 dark:supports-[backdrop-filter]:bg-[#000000]/80 border-b border-black/[0.08] dark:border-white/[0.12] transition-colors">
         <div className="mx-auto max-w-md px-4 py-2.5 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div
-              className="w-10 h-10 rounded-xl overflow-hidden select-none hover:scale-105 transition-transform shadow-sm"
-              title="msafiri"
+              className="w-10 h-10 rounded-[12px] overflow-hidden select-none shadow-[0_2px_8px_rgba(0,0,0,0.08)] border border-black/[0.06] dark:border-white/[0.1] active:scale-95 transition-transform"
+              title="Mireli"
             >
-              <img src="/msafiri-logo.png" alt="msafiri" className="w-full h-full object-cover" />
+              <img src="/mireli-logo.png" alt="Mireli" className="w-full h-full object-cover" />
             </div>
             <div className="leading-tight">
-              <div className="font-bold text-base tracking-tight text-foreground">msafiri</div>
-              <div className="text-[10px] text-muted-foreground -mt-0.5 tracking-wide">
-                {role === 'admin' ? 'Admin Console' : 'Mombasa Terminus'}
+              <div className="font-bold text-base tracking-tight text-foreground font-display">Mireli</div>
+              <div className="text-[11px] text-[#8E8E93] dark:text-[#98989D] -mt-0.5 font-medium tracking-wide">
+                {role === 'admin' ? 'Admin Console' : role === 'driver' ? 'Driver Cockpit' : 'Mombasa Terminus'}
               </div>
             </div>
           </div>
@@ -82,34 +121,56 @@ export function FeederApp() {
                   const otherRole = session.activeRole === 'driver' ? 'passenger' : 'driver';
                   setRole(otherRole);
                 }}
-                className="text-[10px] px-2 py-1 rounded-full bg-secondary text-muted-foreground hover:text-foreground"
+                className="text-[11px] px-2.5 py-1 rounded-full bg-[#767680]/12 text-[#007AFF] font-medium hover:bg-[#767680]/20 active:scale-95 transition-all"
               >
                 Switch to {session.activeRole === 'driver' ? 'Passenger' : 'Driver'}
               </button>
             )}
-            {/* Unified header for all roles — admin just sees different content */}
+            {/* iOS Segmented Language Selector (EN | SW) */}
+            <div className="flex items-center rounded-full bg-[#767680]/12 dark:bg-[#767680]/24 p-0.5 border border-black/[0.04] dark:border-white/[0.08] text-[11px] font-semibold">
+              <button
+                onClick={() => setLocale('en')}
+                className={cn(
+                  'px-2 py-0.5 rounded-full transition-all text-xs font-semibold ios-btn',
+                  locale === 'en' ? 'bg-white dark:bg-[#2C2C2E] text-foreground shadow-[0_1px_3px_rgba(0,0,0,0.12)]' : 'text-[#8E8E93] hover:text-foreground'
+                )}
+              >
+                EN
+              </button>
+              <button
+                onClick={() => setLocale('sw')}
+                className={cn(
+                  'px-2 py-0.5 rounded-full transition-all text-xs font-semibold ios-btn',
+                  locale === 'sw' ? 'bg-white dark:bg-[#2C2C2E] text-foreground shadow-[0_1px_3px_rgba(0,0,0,0.12)]' : 'text-[#8E8E93] hover:text-foreground'
+                )}
+              >
+                SW
+              </button>
+            </div>
+
+            {/* iOS Style Action Icons */}
             <button
               onClick={() => setAboutOpen(true)}
-              className="p-2 rounded-lg hover:bg-accent text-muted-foreground"
+              className="p-2 rounded-full hover:bg-[#767680]/12 text-[#8E8E93] hover:text-foreground transition-colors ios-btn"
               aria-label="About"
             >
               <Info className="w-4 h-4" />
             </button>
             <button
               onClick={logout}
-              className="text-[10px] text-muted-foreground hover:text-foreground"
+              className="text-[11px] font-medium text-[#FF3B30] hover:opacity-80 px-1.5 py-1 ios-btn"
             >
-              Logout
+              {t('auth.logout', locale)}
             </button>
           </div>
         </div>
 
-        {/* Role switcher — Passenger/Driver only (admin hidden) */}
+        {/* iOS Native Segmented Control — Passenger/Driver switcher */}
         {role !== 'admin' && session && (
           <div className="mx-auto max-w-md px-4 pb-2.5">
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-secondary/50 backdrop-blur-sm">
-              <RoleButton active={role === 'passenger'} onClick={() => setRole('passenger')} icon={<User className="w-4 h-4" />} label="Passenger" />
-              <RoleButton active={role === 'driver'} onClick={() => setRole('driver')} icon={<Car className="w-4 h-4" />} label="Driver" />
+            <div className="grid grid-cols-2 p-0.5 rounded-[10px] bg-[#767680]/15 dark:bg-[#767680]/28 border border-black/[0.04] dark:border-white/[0.06]">
+              <RoleButton active={role === 'passenger'} onClick={() => setRole('passenger')} icon={<User className="w-3.5 h-3.5" />} label={t('role.passenger', locale)} />
+              <RoleButton active={role === 'driver'} onClick={() => setRole('driver')} icon={<Car className="w-3.5 h-3.5" />} label={t('role.driver', locale)} />
             </div>
           </div>
         )}
@@ -173,10 +234,10 @@ function RoleButton({ active, onClick, icon, label }: {
     <button
       onClick={onClick}
       className={cn(
-        'flex items-center justify-center gap-2 py-2 rounded-xl text-sm font-semibold transition-all duration-200',
+        'flex items-center justify-center gap-1.5 py-1.5 rounded-[8px] text-[13px] font-semibold transition-all duration-200 ios-btn',
         active
-          ? 'msafiri-pill-active'
-          : 'text-muted-foreground hover:text-foreground hover:bg-accent/10',
+          ? 'ios-segmented-item-active'
+          : 'ios-segmented-item-inactive hover:text-foreground',
       )}
     >
       {icon} {label}
