@@ -16,11 +16,12 @@ const schema = readFileSync(join(root, "prisma/schema.prisma"), "utf8")
   // SQLite does not support primitive list columns. JSON keeps the preview's
   // runtime value an ordinary weekday array while production stays PostgreSQL Int[].
   .replace(
-    /serviceDays\s+Int\[\]\s+@default\(\[0, 1, 2, 3, 4, 5, 6\]\)/,
+    /serviceDays\s+Int\[\]\s+@default\(\[0, 1, 2, 3, 4, 5, 6\]\)/g,
     'serviceDays Json @default("[0, 1, 2, 3, 4, 5, 6]")',
-  );
-if (/serviceDays\s+Int\[\]/.test(schema)) {
-  throw new Error("The local SQLite preview could not adapt Train.serviceDays; update its schema adapter.");
+  )
+  .replace(/\s+@db\.Text/g, "");
+if (/serviceDays\s+Int\[\]/.test(schema) || /@db\.Text/.test(schema)) {
+  throw new Error("The local SQLite preview could not adapt a PostgreSQL-only field (serviceDays Int[] or @db.Text); update its schema adapter.");
 }
 writeFileSync(join(local, "schema.prisma"), schema);
 const withSamples = process.argv.includes("--with-sample-data");
