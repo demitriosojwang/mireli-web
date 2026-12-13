@@ -1,12 +1,8 @@
-export const AIRPORT_SERVICE_FEE_AMOUNT = 250;
+export const AIRPORT_SERVICE_FEE_AMOUNT = 200;
 export const AIRPORT_MIN_FARE_AMOUNT = 298;
 
-const AIRPORT_RATE_PER_KM: Record<number, number> = {
-  4: 150,
-  6: 216,
-  10: 216,
-  11: 216,
-};
+const AIRPORT_RATE_PER_KM = 150;
+const APPROVED_AIRPORT_VEHICLE_CAPACITIES = [4, 6, 10, 11] as const;
 
 export type AirportTransferFare = {
   ratePerKm: number;
@@ -25,8 +21,10 @@ export function calculateAirportTransferFare(
   if (!Number.isSafeInteger(distanceMeters) || distanceMeters <= 0) {
     throw new RangeError("Airport fare requires a valid road distance in metres.");
   }
-  const ratePerKm = AIRPORT_RATE_PER_KM[vehicleCapacity];
-  if (!ratePerKm) throw new RangeError("Airport fare requires an approved cab size.");
+  if (!APPROVED_AIRPORT_VEHICLE_CAPACITIES.includes(vehicleCapacity as (typeof APPROVED_AIRPORT_VEHICLE_CAPACITIES)[number])) {
+    throw new RangeError("Airport fare requires an approved cab size.");
+  }
+  const ratePerKm = AIRPORT_RATE_PER_KM;
 
   const scaledDistance = distanceMeters * ratePerKm;
   if (!Number.isSafeInteger(scaledDistance)) {

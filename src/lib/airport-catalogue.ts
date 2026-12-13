@@ -4,6 +4,14 @@
 
 export type AirportCode = "MBA" | "UKA" | "MYD" | "LAU" | "VPG";
 
+/** Airports currently enabled for private, paid airport transfers. */
+export const AIRPORT_TRANSFER_IDS = ["mba", "uka", "myd", "lau"] as const;
+export type AirportTransferId = (typeof AIRPORT_TRANSFER_IDS)[number];
+
+export function isAirportTransferId(value: unknown): value is AirportTransferId {
+  return typeof value === "string" && AIRPORT_TRANSFER_IDS.includes(value as AirportTransferId);
+}
+
 export interface AirportDestination {
   code: AirportCode;
   name: string;

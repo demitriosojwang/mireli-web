@@ -5,7 +5,7 @@ import { evaluateDriverApplication } from "@/lib/driver/eligibility";
 import { AIRPORT_SERVICES, RIDE_SERVICES, airportConflict, airportWindow } from "@/lib/ride-service";
 import { nairobiDayRange, nairobiEventAt } from "@/lib/nairobi-time";
 import { normalizePhone } from "@/lib/session";
-import { getAirportByCode } from "@/lib/airport-catalogue";
+import { getAirportByCode, isAirportTransferId } from "@/lib/airport-catalogue";
 import { isTransferPin, nearAirport, type TransferPin } from "@/lib/airport-transfer-pins";
 import { getEligibleDriverIds } from "@/lib/driver/availability";
 import { calculateAirportTransferFare } from "@/lib/airport-pricing";
@@ -132,8 +132,8 @@ export async function createAirportTransfer(passengerId: string, body: Record<st
   }
   const airport = body.airport;
   const direction = body.direction;
-  if ((airport !== "mba" && airport !== "uka") || (direction !== "from" && direction !== "to")) {
-    throw new DriverError(400, "INVALID_JOURNEY", "Choose an airport and a transfer direction.");
+  if (!isAirportTransferId(airport) || (direction !== "from" && direction !== "to")) {
+    throw new DriverError(400, "INVALID_JOURNEY", "Choose a listed Kenya Coast airport and a transfer direction.");
   }
   const address = text(body.address, "Hotel or address", 3, 160);
   const rawPhone = text(body.contactPhone, "Contact number", 8, 30);

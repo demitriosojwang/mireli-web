@@ -2,7 +2,7 @@
 
 import { PassengerPlaceLookup, type PassengerPlace } from "@/components/passenger/PassengerPlaceLookup";
 import { isTransferPin, type TransferPin } from "@/lib/airport-transfer-pins";
-import { getAirportByCode } from "@/lib/airport-catalogue";
+import { AIRPORT_TRANSFER_IDS, getAirportByCode, isAirportTransferId, type AirportTransferId } from "@/lib/airport-catalogue";
 import { ArrowLeft, ArrowRight, Plane, Search } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
@@ -12,15 +12,25 @@ import { api, useMe } from "@/lib/client";
 import { PaySheet } from "@/components/pay-sheet";
 import { ksh } from "@/lib/format";
 
-const AIRPORTS = {
+export type TransferAirport = AirportTransferId;
+
+const AIRPORTS: Record<TransferAirport, string> = {
   mba: "Moi International Airport",
-  uka: "Ukunda Airstrip",
+  uka: "Diani (Ukunda) Airport",
+  myd: "Malindi International Airport",
+  lau: "Manda Airport (Lamu)",
 } as const;
 
-export type TransferAirport = keyof typeof AIRPORTS;
-export const AIRPORT_TRANSFER_OPTIONS = (["mba", "uka"] as const).map((id) => {
+const AIRPORT_AREAS: Record<TransferAirport, string> = {
+  mba: "Mombasa & North Coast",
+  uka: "Diani & South Coast",
+  myd: "Malindi & Watamu",
+  lau: "Lamu Archipelago",
+};
+
+export const AIRPORT_TRANSFER_OPTIONS = AIRPORT_TRANSFER_IDS.map((id) => {
   const airport = getAirportByCode(id.toUpperCase())!;
-  return { id, label: AIRPORTS[id], area: id === "mba" ? "Mombasa" : "Diani",
+  return { id, label: AIRPORTS[id], area: AIRPORT_AREAS[id],
     point: { id: airport.code, name: AIRPORTS[id], lat: airport.lat, lng: airport.lng } };
 });
 
@@ -142,7 +152,7 @@ export default function AirportRequestForm({
         sessionStorage.removeItem(TRANSFER_DRAFT_KEY);
         const savedDraft = JSON.parse(raw) as TransferDraft;
         const saved = { ...savedDraft, vehicleCapacity: savedDraft.vehicleCapacity ?? 4 };
-        if ((saved.airport !== "mba" && saved.airport !== "uka") ||
+        if (!isAirportTransferId(saved.airport) ||
             (saved.direction !== "from" && saved.direction !== "to") ||
             typeof saved.address !== "string" || typeof saved.date !== "string" ||
             typeof saved.time !== "string" || !Number.isInteger(saved.passengers) ||
@@ -401,7 +411,7 @@ export default function AirportRequestForm({
                 <span className="relative block">
                   <Search aria-hidden className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-primary" />
                   <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
-                    className={`${input} rounded-full ps-9`} placeholder="Try Moi, MBA, Ukunda or Diani" autoComplete="off" />
+                    className={`${input} rounded-full ps-9`} placeholder="Try Moi, Ukunda, Malindi or Manda" autoComplete="off" />
                 </span>
               </label>
               {query && (
@@ -416,7 +426,7 @@ export default function AirportRequestForm({
                       </button>
                     </li>
                   ))}
-                  {!airportMatches.length && <li className="py-2 text-sm text-muted-foreground">No matching airport. Try Moi or Ukunda.</li>}
+                  {!airportMatches.length && <li className="py-2 text-sm text-muted-foreground">No matching airport. Try Moi, Ukunda, Malindi or Manda.</li>}
                 </ul>
               )}
               {!query && <p className="text-xs text-muted-foreground">Search or tap a pin on the map.</p>}
@@ -451,10 +461,10 @@ export default function AirportRequestForm({
                 <label className="min-w-0 text-sm font-medium">Pickup date<input name="date" type="date" min={nairobiToday()} required defaultValue={review?.date} className={input} /></label>
                 <label className="min-w-0 text-sm font-medium">Pickup time (EAT)<input name="time" type="time" required defaultValue={review?.time} className={input} /></label>
                 <label className="min-w-0 text-sm font-medium">Vehicle size<select name="vehicleCapacity" defaultValue={review?.vehicleCapacity ?? 4} className={input}>
-                  <option value={4}>4-seat cab · KSh 150/km</option>
-                  <option value={6}>6-seat cab · KSh 216/km</option>
-                  <option value={10}>10-seat cab · KSh 216/km</option>
-                  <option value={11}>11-seat cab · KSh 216/km</option>
+                  <option value={4}>4-seat cab</option>
+                  <option value={6}>6-seat cab</option>
+                  <option value={10}>10-seat cab</option>
+                  <option value={11}>11-seat cab</option>
                 </select></label>
                 <label className="min-w-0 text-sm font-medium">Passengers<input name="passengers" type="number" required min={1} max={11} defaultValue={review?.passengers ?? 1} className={input} /></label>
               </div>

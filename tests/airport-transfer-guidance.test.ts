@@ -20,6 +20,7 @@ vi.mock("@/lib/driver/amazon-location", () => ({ calculateAmazonDriverRoute: moc
 vi.mock("@/lib/money", () => ({ settleAirportTransfer: vi.fn(), executeAirportTransferCancellation: vi.fn() }));
 
 import { db } from "@/lib/db";
+import { AIRPORT_TRANSFER_IDS, getAirportByCode } from "@/lib/airport-catalogue";
 import {
   createAirportTransfer, driverAirportTransfers, passengerAirportTransfers, reportAirportTransferPosition, updateDriverAirportTransfer,
 } from "@/lib/airport-transfers";
@@ -63,8 +64,21 @@ describe("airport trip guidance", () => {
     await createAirportTransfer("passenger", body);
     expect(mocks.create.mock.calls[0][0].data).toMatchObject({
       addressLat: addressPin.lat, addressLng: addressPin.lng, airportLat: airportPin.lat, airportLng: airportPin.lng,
-      pickupNote: ride.pickupNote, vehicleCapacity: 4, distanceMeters: 5_000, fareAmount: 750, serviceFeeAmount: 250, vatMinor: 12_000,
+      pickupNote: ride.pickupNote, vehicleCapacity: 4, distanceMeters: 5_000, fareAmount: 750, serviceFeeAmount: 200, vatMinor: 12_000,
       status: "awaiting_payment",
+    });
+  });
+
+  it.each(AIRPORT_TRANSFER_IDS)("accepts a paid airport transfer for %s", async (airport) => {
+    const airportLocation = getAirportByCode(airport.toUpperCase())!;
+    await createAirportTransfer("passenger", {
+      airport, direction: "to", address: ride.address, addressPin,
+      airportPin: { lat: airportLocation.lat, lng: airportLocation.lng },
+      contactPhone: "+254712000000", requestKey: `${airport}-request-key-01`,
+      date: "2026-11-24", time: "14:10", passengers: 1, vehicleCapacity: 4,
+    });
+    expect(mocks.create.mock.calls[0][0].data).toMatchObject({
+      airport, fareAmount: 750, serviceFeeAmount: 200, vatMinor: 12_000,
     });
   });
 
