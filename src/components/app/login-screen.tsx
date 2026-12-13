@@ -11,6 +11,14 @@ import { cn } from "@/lib/utils";
 
 type Step = "welcome" | "identifier" | "otp" | "profile";
 type Mode = "signin" | "signup";
+type ContactMethod = "phone" | "email";
+
+function formatKePhone(value: string): string {
+  const digits = value.replace(/\D/g, "").slice(0, 10);
+  const m = digits.match(/^(\d{0,4})(\d{0,3})(\d{0,3})$/);
+  if (!m) return digits;
+  return [m[1], m[2], m[3]].filter(Boolean).join(" ");
+}
 
 const primaryButton = "h-13 w-full rounded-full bg-[#69dfb4] text-base font-semibold text-[#102635] hover:bg-[#87eac6] focus-visible:ring-[#b3f6df]";
 const field = "h-12 rounded-xl border-[#4e6b7e] bg-[#1e394b] text-base text-white placeholder:text-[#a9bfcc] focus-visible:ring-[#69dfb4]";
@@ -19,6 +27,7 @@ const secondaryAction = "inline-flex min-h-11 items-center gap-2 rounded-md text
 export function LoginScreen({ onDone }: { onDone: () => void }) {
   const [step, setStep] = useState<Step>("welcome");
   const [mode, setMode] = useState<Mode>("signin");
+  const [method, setMethod] = useState<ContactMethod>("phone");
   const [identifier, setIdentifier] = useState("");
   const [code, setCode] = useState("");
   const [challengeId, setChallengeId] = useState("");
@@ -28,6 +37,7 @@ export function LoginScreen({ onDone }: { onDone: () => void }) {
   const [needsPhone, setNeedsPhone] = useState(false);
   const [resendUntil, setResendUntil] = useState(0);
   const [resendSeconds, setResendSeconds] = useState(0);
+  const [useEmailHint, setUseEmailHint] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -68,8 +78,12 @@ export function LoginScreen({ onDone }: { onDone: () => void }) {
     setStep(step === "identifier" ? "welcome" : "identifier");
   }
 
-  async function sendCode() {
-    const contact = identifier.trim();
+  function sendCode() {
+    return sendCodeFor(identifier);
+  }
+
+  async function sendCodeFor(rawContact: string) {
+    const contact = rawContact.trim();
     const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact);
     const phoneOk = /^\+?[0-9][0-9\s-]{7,17}$/.test(contact);
     if (!emailOk && !phoneOk) {
@@ -80,8 +94,13 @@ export function LoginScreen({ onDone }: { onDone: () => void }) {
     setBusy(true);
     setError("");
     try {
+      // Send the full international number. The +254 prefix is shown as a
+      // fixed chip, so the typed digits alone are not a complete number.
+      const payloadContact = !contact.includes("@") && !contact.trim().startsWith("+")
+        ? `+254${contact.replace(/\D/g, "").replace(/^254/, "").replace(/^0/, "")}`
+        : contact;
       const result = await api<{ challengeId: string; cooldownSeconds: number; demoCode?: string; simulation?: boolean }>("/api/auth", {
-        body: { step: "request", identifier: contact },
+        body: { step: "request", identifier: payloadContact },
       });
       setIdentifier(contact);
       setChallengeId(result.challengeId);
@@ -94,7 +113,12 @@ export function LoginScreen({ onDone }: { onDone: () => void }) {
       setStep("otp");
       if (step === "otp") requestAnimationFrame(() => codeInput.current?.focus({ preventScroll: true }));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The code could not be sent. Try again.");
+      // Email fallback: if phone delivery is unavailable, offer email instead.
+      const message = cause instanceof Error ? cause.message : "The code could not be sent. Try again.";
+      setError(message);
+      if (method === "phone" && !contact.includes("@")) {
+        setUseEmailHint(true);
+      }
     } finally {
       setBusy(false);
     }
@@ -211,17 +235,41 @@ export function LoginScreen({ onDone }: { onDone: () => void }) {
               </button>
               <h1 ref={heading} tabIndex={-1} className="mt-2 text-3xl font-bold tracking-tight outline-none">{title}</h1>
               <p className="mt-2 break-words text-sm leading-relaxed text-[#c1d1dc]">
-                {step === "identifier" && "Enter your email or mobile number to get a verification code."}
+                {step === "identifier" && (method === "phone"
+                  ? "Enter your Kenyan mobile number. We will text you a six-digit code."
+                  : "Enter your email address. We will email you a six-digit code.")}
                 {step === "otp" && <>Enter the six-digit code we sent to <strong className="font-semibold text-white">{identifier}</strong>.</>}
                 {step === "profile" && (needsPhone ? "Add your name and mobile number for ride updates." : "Add your name for your ride bookings.")}
               </p>
 
               <form key={step} className="mt-6 space-y-4" onSubmit={submit} aria-busy={busy}>
                 {step === "identifier" && (
-                  <div className="space-y-2">
-                    <label htmlFor="login-identifier" className="block text-sm font-medium">Email or mobile number</label>
-                    <Input id="login-identifier" autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="you@example.com or 07XX XXX XXX" className={field} value={identifier} onChange={(event) => { setIdentifier(event.target.value); setError(""); }} disabled={busy} />
-                  </div>
+                  <>
+                    <div className="grid grid-cols-2 gap-2" role="group" aria-label="Sign-in method">
+                      <Button type="button" onClick={() => { setMethod("phone"); setUseEmailHint(false); }} className={method === "phone" ? primaryButton : "h-11 w-full rounded-full bg-[#203d50] text-base font-semibold text-white hover:bg-[#2c4d61] focus-visible:ring-[#b3f6df]"} aria-pressed={method === "phone"}>
+                        Continue with phone
+                      </Button>
+                      <Button type="button" onClick={() => { setMethod("email"); setUseEmailHint(false); }} className={method === "email" ? primaryButton : "h-11 w-full rounded-full bg-[#203d50] text-base font-semibold text-white hover:bg-[#2c4d61] focus-visible:ring-[#b3f6df]"} aria-pressed={method === "email"}>
+                        Continue with email
+                      </Button>
+                    </div>
+                    <div className="space-y-2">
+                      <label htmlFor="login-identifier" className="block text-sm font-medium">{method === "phone" ? "Mobile number" : "Email address"}</label>
+                      {method === "phone" ? (
+                        <div className="flex gap-2">
+                          <span className={cn(field, "flex h-12 w-20 shrink-0 items-center justify-center text-sm text-[#c1d1dc]")} aria-hidden="true">+254</span>
+                          <Input id="login-identifier" type="tel" autoComplete="tel" autoCapitalize="none" spellCheck={false} placeholder="07XX XXX XXX" className={field} value={identifier} onChange={(event) => { setIdentifier(formatKePhone(event.target.value)); setError(""); }} disabled={busy} />
+                        </div>
+                      ) : (
+                        <Input id="login-identifier" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="you@example.com" className={field} value={identifier} onChange={(event) => { setIdentifier(event.target.value); setError(""); }} disabled={busy} />
+                      )}
+                    </div>
+                    {useEmailHint && method === "phone" && (
+                      <button type="button" onClick={() => { setMethod("email"); setIdentifier(""); setUseEmailHint(false); setError(""); }} className={secondaryAction}>
+                        Phone code unavailable — use email instead
+                      </button>
+                    )}
+                  </>
                 )}
                 {step === "otp" && (
                   <div className="space-y-2">
