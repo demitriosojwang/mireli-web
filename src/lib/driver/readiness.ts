@@ -22,7 +22,7 @@ export function securePolicyUrl(value: string | undefined): boolean {
 export function driverPhoneSignInConfigured(): boolean {
   if (isLocalDemoEnabled()) return true;
   return (process.env.DRIVER_AUTH_SECRET?.length ?? 0) >= 32 &&
-    !!process.env.AT_USERNAME && !!process.env.AT_API_KEY;
+    !!process.env.E302_CONNECT_BASE_URL && !!process.env.E302_API_KEY;
 }
 
 /** Configuration readiness is not proof of provider delivery or operational approval. */
