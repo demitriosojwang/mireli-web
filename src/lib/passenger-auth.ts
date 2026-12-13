@@ -5,6 +5,15 @@ import { DriverError, text } from "@/lib/driver/errors";
 import { emailAddress, emailSignInConfigured } from "@/lib/driver/email";
 import { mireliCodeBlock, mireliEmailHeader, mireliEmailShell, mireliSupportLine } from "@/lib/emails/brand";
 import { isLocalDemoEnabled } from "@/lib/runtime-mode";
+import {
+  connectCancelOtp,
+  connectConfigured,
+  connectConsumeOtp,
+  connectNotConfiguredError,
+  connectRequestOtp,
+  connectUndoVerifyOtp,
+  connectVerifyOtp,
+} from "@/lib/connect/sms-provider";
 
 type PassengerChallengeChannel = "passenger_sms" | "passenger_email";
 
@@ -75,30 +84,11 @@ function ensureDeliveryConfigured(channel: PassengerChallengeChannel) {
   if (isLocalDemoEnabled()) return;
   // `secret` also checks the shared OTP signing key used by the driver platform.
   secret();
-  if (channel === "passenger_sms" && (!process.env.AT_USERNAME?.trim() || !process.env.AT_API_KEY?.trim())) {
-    throw new DriverError(503, "SMS_NOT_CONFIGURED", "Passenger text verification is not configured yet.");
+  if (channel === "passenger_sms" && !connectConfigured()) {
+    throw connectNotConfiguredError();
   }
   if (channel === "passenger_email" && !emailSignInConfigured()) {
     throw new DriverError(503, "EMAIL_NOT_CONFIGURED", "Passenger email verification is not configured yet.");
-  }
-}
-
-async function sendSms(phone: string, code: string) {
-  const form = new URLSearchParams({
-    username: process.env.AT_USERNAME!,
-    to: phone,
-    message: `Your Mi-Reli account verification code is ${code}. It expires in 5 minutes. Do not share it.`,
-  });
-  if (process.env.AT_SENDER_ID) form.set("from", process.env.AT_SENDER_ID);
-  const response = await fetch("https://api.africastalking.com/version1/messaging", {
-    method: "POST",
-    headers: { apiKey: process.env.AT_API_KEY!, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-    body: form,
-    signal: AbortSignal.timeout(10000),
-  });
-  const result = await response.json().catch(() => null);
-  if (!response.ok || !result?.SMSMessageData?.Recipients?.some((recipient: { statusCode: number }) => recipient.statusCode === 101)) {
-    throw new Error("SMS delivery failed");
   }
 }
 
@@ -137,6 +127,33 @@ export async function requestPassengerChallenge(contactInput: unknown) {
   await limit("request-global", 200, 60000);
   await limit("request-global-day", 2000, 86400000);
 
+  // Phone codes now live in error302 Connect. Mireli never sees the code and
+  // never returns a simulation code outside explicit local demo mode.
+  if (contact.phone) {
+    // A configured Connect always wins, even on a local demo server. Local demo
+    // codes are only for a checkout with no Connect key at all.
+    if (isLocalDemoEnabled() && !connectConfigured()) {
+      const id = randomBytes(24).toString("hex");
+      const code = randomInt(100000, 1000000).toString();
+      const challenge = await db.driverAuthChallenge.create({
+        data: { id, phone: contact.phone, email: null, channel: contact.channel, codeHash: challengeHash(id, code), expiresAt: new Date(Date.now() + 300000) },
+      });
+      return {
+        challengeId: challenge.id,
+        expiresAt: challenge.expiresAt,
+        cooldownSeconds: 60,
+        demoCode: code,
+        simulation: true,
+      };
+    }
+    const remote = await connectRequestOtp(contact.phone, "login", "Mireli");
+    return {
+      challengeId: remote.challengeId,
+      expiresAt: new Date(remote.expiresAt),
+      cooldownSeconds: remote.cooldownSeconds ?? 60,
+    };
+  }
+
   const id = randomBytes(24).toString("hex");
   const code = randomInt(100000, 1000000).toString();
   const expiresAt = new Date(Date.now() + 300000);
@@ -146,8 +163,7 @@ export async function requestPassengerChallenge(contactInput: unknown) {
 
   if (!isLocalDemoEnabled()) {
     try {
-      if (contact.phone) await sendSms(contact.phone, code);
-      else await sendEmail(contact.email!, code);
+      await sendEmail(contact.email!, code);
     } catch {
       await db.driverAuthChallenge.updateMany({ where: { id, consumedAt: null }, data: { consumedAt: new Date() } });
       throw new DriverError(503, "VERIFICATION_UNAVAILABLE", "The verification code could not be sent. Try again later.");
@@ -169,23 +185,61 @@ export async function verifyPassengerChallenge(challengeIdInput: unknown, codeIn
   if (!/^[a-f0-9]{48}$/.test(id) || !/^\d{6}$/.test(code)) throw denied();
 
   await limit(`verify:${id}`, 6, 300000);
-  const challenge = await db.driverAuthChallenge.findUnique({ where: { id } });
-  if (!challenge || !["passenger_sms", "passenger_email"].includes(challenge.channel) || challenge.consumedAt || challenge.expiresAt <= new Date() || challenge.attempts >= 5) {
-    throw denied();
+
+  // A local row proves an email/demo challenge: check it locally first so
+  // expired or locked local challenges are never bypassed remotely.
+  const local = await db.driverAuthChallenge.findUnique({ where: { id } });
+  if (local) {
+    if (!["passenger_sms", "passenger_email"].includes(local.channel) || local.consumedAt || local.expiresAt <= new Date() || local.attempts >= 5) {
+      throw denied();
+    }
+    const attempted = await db.driverAuthChallenge.updateMany({
+      where: { id, channel: local.channel, consumedAt: null, attempts: { lt: 5 }, expiresAt: { gt: new Date() } },
+      data: { attempts: { increment: 1 } },
+    });
+    if (attempted.count !== 1 || !matchesChallenge(id, code, local.codeHash)) throw denied();
+    if ((local.channel === "passenger_sms" && !local.phone) || (local.channel === "passenger_email" && !local.email)) throw denied();
+    return { id, channel: local.channel as PassengerChallengeChannel, phone: local.phone, email: local.email };
   }
-  const attempted = await db.driverAuthChallenge.updateMany({
-    where: { id, channel: challenge.channel, consumedAt: null, attempts: { lt: 5 }, expiresAt: { gt: new Date() } },
-    data: { attempts: { increment: 1 } },
-  });
-  if (attempted.count !== 1 || !matchesChallenge(id, code, challenge.codeHash)) throw denied();
-  if ((challenge.channel === "passenger_sms" && !challenge.phone) || (challenge.channel === "passenger_email" && !challenge.email)) throw denied();
-  return { id, channel: challenge.channel as PassengerChallengeChannel, phone: challenge.phone, email: challenge.email };
+
+  // Remote (Connect) phone challenges are not stored in Mireli's table.
+  if (!isLocalDemoEnabled() || connectConfigured()) {
+    const verified = await connectVerifyOtp(id, code, "login");
+    const phone = normalizePhone(verified.phone) ?? verified.phone;
+    return { id, channel: "passenger_sms", phone, email: null };
+  }
+  throw denied();
 }
 
 export async function consumePassengerChallenge(tx: Prisma.TransactionClient, challenge: VerifiedPassengerChallenge) {
+  // Remote challenges: consume in Connect so the code cannot be replayed.
+  const local = await tx.driverAuthChallenge.findUnique({ where: { id: challenge.id } }).catch(() => null);
+  if (!local) {
+    if (challenge.channel === "passenger_sms") {
+      await connectConsumeOtp(challenge.id);
+      return;
+    }
+    throw new DriverError(401, "INVALID_CHALLENGE", "The code is invalid or expired.");
+  }
   const consumed = await tx.driverAuthChallenge.updateMany({
     where: { id: challenge.id, channel: challenge.channel, consumedAt: null, expiresAt: { gt: new Date() } },
     data: { consumedAt: new Date() },
   });
   if (consumed.count !== 1) throw new DriverError(401, "INVALID_CHALLENGE", "The code is invalid or expired.");
+}
+
+/** Undo a remote verify whose account action did not finish (setup still
+ *  needs a name/phone). Returns the challenge to PENDING for one clean
+ *  re-presentation at the setup step. No-op for local challenges: they stay
+ *  unconsumed until the account transaction consumes them. */
+export async function undoPassengerVerify(challenge: VerifiedPassengerChallenge): Promise<void> {
+  if (challenge.channel !== "passenger_sms") return;
+  const local = await db.driverAuthChallenge.findUnique({ where: { id: challenge.id } }).catch(() => null);
+  if (local) return;
+  await connectUndoVerifyOtp(challenge.id);
+}
+
+/** Cancel a queued remote challenge (best effort). */
+export async function cancelPassengerChallenge(challengeId: string): Promise<void> {
+  await connectCancelOtp(challengeId);
 }

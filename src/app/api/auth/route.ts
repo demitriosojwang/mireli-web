@@ -14,6 +14,7 @@ import { assertPassengerPiiEncryptionReady, decryptPassengerIdNumber, encryptPas
 import {
   consumePassengerChallenge,
   requestPassengerChallenge,
+  undoPassengerVerify,
   verifyPassengerChallenge,
 } from "@/lib/passenger-auth";
 
@@ -68,9 +69,13 @@ async function verifySignIn(body: Record<string, unknown>) {
 
   // Keep the verified challenge pending while a first-time passenger supplies
   // the name (and, for email sign-ups, the mobile number) required to create
-  // their account. It is consumed in the account transaction below, so this
-  // response alone cannot grant a session.
+  // their account. For Connect challenges, undo the verify so the code can be
+  // presented once more at the setup step (verify is single-use, never
+  // idempotent). Local challenges simply stay unconsumed. The challenge is
+  // consumed in the account transaction below, so this response alone cannot
+  // grant a session.
   if (!existing && (!nameInput || (!phone && !phoneInput))) {
+    await undoPassengerVerify(challenge);
     return NextResponse.json(
       { needsName: true, needsPhone: !phone, identifier: contact },
       { headers: NO_STORE },
