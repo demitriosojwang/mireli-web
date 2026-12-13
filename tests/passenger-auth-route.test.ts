@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   encodeSession: vi.fn(() => "signed-passenger-session"),
   verifyPassengerChallenge: vi.fn(),
   consumePassengerChallenge: vi.fn(),
+  undoPassengerVerify: vi.fn(),
   requestPassengerChallenge: vi.fn(),
   issueCredit: vi.fn(),
   audit: vi.fn(),
@@ -57,12 +58,14 @@ vi.mock("@/lib/session", () => ({
 vi.mock("@/lib/passenger-auth", () => ({
   verifyPassengerChallenge: mocks.verifyPassengerChallenge,
   consumePassengerChallenge: mocks.consumePassengerChallenge,
+  undoPassengerVerify: mocks.undoPassengerVerify,
   requestPassengerChallenge: mocks.requestPassengerChallenge,
 }));
 vi.mock("@/lib/money", () => ({ issueCredit: mocks.issueCredit }));
 vi.mock("@/lib/audit", () => ({ audit: mocks.audit }));
 
 import { POST } from "@/app/api/auth/route";
+import { DriverError } from "@/lib/driver/errors";
 import { decryptPassengerIdNumber, isEncryptedPassengerIdNumber } from "@/lib/passenger-pii";
 
 const post = (body: unknown) => new NextRequest("https://mireli.example/api/auth", {
@@ -126,6 +129,7 @@ beforeEach(() => {
     email: null,
   });
   mocks.consumePassengerChallenge.mockResolvedValue(undefined);
+  mocks.undoPassengerVerify.mockResolvedValue(undefined);
   mocks.getPassengerSession.mockResolvedValue(null);
   mocks.platformConfigFindUnique.mockResolvedValue(null);
   mocks.issueCredit.mockResolvedValue(undefined);
@@ -157,6 +161,45 @@ describe("passenger authentication route", () => {
     expect(await response.json()).toEqual({ needsName: true, needsPhone: true, identifier: "new@example.com" });
     expect(mocks.transaction).not.toHaveBeenCalled();
     expect(mocks.txPassengerCreate).not.toHaveBeenCalled();
+    expect(mocks.undoPassengerVerify).toHaveBeenCalledWith(expect.objectContaining({ id: "email-challenge" }));
+  });
+
+  it("undoes a Connect verify when a new phone passenger still needs a name", async () => {
+    mocks.verifyPassengerChallenge.mockResolvedValueOnce({
+      id: "sms-challenge",
+      channel: "passenger_sms",
+      phone: "+254712345678",
+      email: null,
+    });
+
+    const response = await POST(post({ step: "verify", challengeId: "sms-challenge", code: "123456" }));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ needsName: true, needsPhone: false, identifier: "+254712345678" });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.undoPassengerVerify).toHaveBeenCalledWith(expect.objectContaining({ id: "sms-challenge" }));
+    expect(mocks.consumePassengerChallenge).not.toHaveBeenCalled();
+  });
+
+  it("does not create a passenger account or session when Connect consume fails", async () => {
+    // Existing passenger, so the account path needs no name input: verify runs,
+    // then consume must happen inside the transaction before any session exists.
+    mocks.passengerFindUnique.mockResolvedValueOnce(account);
+    mocks.consumePassengerChallenge.mockRejectedValueOnce(
+      new DriverError(503, "SMS_UNAVAILABLE", "The verification message could not be secured. Try again later."),
+    );
+
+    const response = await POST(post({ step: "verify", challengeId: "challenge-1", code: "123456" }));
+
+    expect(response.status).toBe(503);
+    expect((await response.json()).code).toBe("SMS_UNAVAILABLE");
+    // Fail closed: no new account is stored and no session cookie is issued.
+    expect(mocks.txPassengerCreate).not.toHaveBeenCalled();
+    expect(mocks.passengerCreate).not.toHaveBeenCalled();
+    const setCookie = response.headers.get("set-cookie") ?? "";
+    expect(setCookie).not.toContain("signed-passenger-session");
+    expect(mocks.audit).not.toHaveBeenCalledWith(expect.objectContaining({ action: "auth.login" }));
+    expect(mocks.audit).not.toHaveBeenCalledWith(expect.objectContaining({ action: "auth.signup" }));
   });
 
   it("creates an account for a new email passenger with a verified name and free mobile", async () => {

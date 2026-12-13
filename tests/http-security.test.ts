@@ -71,14 +71,14 @@ describe("untrusted driver API requests do not reach a database",()=>{
   });
   it("keeps existing-driver sign-in independent from paused new-driver intake",()=>{
     vi.stubEnv("NODE_ENV","production");vi.stubEnv("MIRELI_DEMO_MODE","false");
-    vi.stubEnv("DRIVER_AUTH_SECRET","a".repeat(48));vi.stubEnv("AT_USERNAME","configured");vi.stubEnv("AT_API_KEY","configured");
+    vi.stubEnv("DRIVER_AUTH_SECRET","a".repeat(48));vi.stubEnv("E302_CONNECT_BASE_URL","https://connect.example.test");vi.stubEnv("E302_API_KEY","e302_live_test");
     expect(driverPhoneSignInConfigured()).toBe(true);
     expect(driverRegistrationConfigured()).toBe(false);
     expect(driverServiceStatus()).toMatchObject({phoneSignInOpen:true,registrationOpen:false});
   });
   it("requires private storage and reviewed HTTPS policies before opening registration",()=>{
     vi.stubEnv("NODE_ENV","production");vi.stubEnv("MIRELI_DEMO_MODE","false");
-    Object.entries({DRIVER_AUTH_SECRET:"a".repeat(48),AT_USERNAME:"configured",AT_API_KEY:"configured",AWS_REGION:"eu-west-1",DRIVER_DOCUMENT_BUCKET:"private",DRIVER_POLICY_VERSION:POLICY_VERSION,DRIVER_PRIVACY_URL:`${origin}/privacy`,DRIVER_TERMS_URL:`${origin}/terms`}).forEach(([k,v])=>vi.stubEnv(k,v));
+    Object.entries({DRIVER_AUTH_SECRET:"a".repeat(48),E302_CONNECT_BASE_URL:"https://connect.example.test",E302_API_KEY:"e302_live_test",AWS_REGION:"eu-west-1",DRIVER_DOCUMENT_BUCKET:"private",DRIVER_POLICY_VERSION:POLICY_VERSION,DRIVER_PRIVACY_URL:`${origin}/privacy`,DRIVER_TERMS_URL:`${origin}/terms`}).forEach(([k,v])=>vi.stubEnv(k,v));
     vi.stubEnv("DRIVER_SCAN_COMMAND","/usr/bin/clamscan");vi.stubEnv("DRIVER_COMPLIANCE_REVIEWERS","compliance@example.com");
     // Every prerequisite is satisfied here, staff authentication included, so intake opens.
     // Dropping any single prerequisite must close it again (private storage is checked next).
