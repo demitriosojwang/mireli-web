@@ -32,12 +32,70 @@ export function noFerryFreeRoute() {
 }
 
 function routeUsesFerry(route: Route): boolean {
-  return route.Legs?.some(leg => leg.Type === "Ferry" || !!leg.FerryLegDetails) === true;
+  return route.Legs?.some(leg => leg.Type === "Ferry" || leg.TravelMode === "Ferry" || !!leg.FerryLegDetails) === true;
+}
+
+/**
+ * The Dongo Kundu (Mombasa Southern) Bypass is the road-only link between Mombasa
+ * Mainland West (Miritini) and the South Coast. Mteza Bridge sits on it, past the
+ * Likoni channel, and is used only as a pass-through so the provider cannot fall
+ * back to the Likoni ferry for a car route that has a road alternative.
+ */
+const MTESA_BRIDGE: [number, number] = [39.5795, -4.0743];
+
+/**
+ * Middle of the Likoni channel water, as [longitude, latitude], from the Port Reitz
+ * creek mouth to the open sea. The channel runs east to west but it bends, so the
+ * two shores are read from this line and not from one latitude.
+ */
+const LIKONI_CHANNEL: [number, number][] = [
+  [39.6245, -4.0555], [39.6470, -4.0615], [39.6665, -4.0655],
+  [39.6900, -4.0685], [39.7350, -4.0705],
+];
+
+/** True when the two flat segments cross, each one given as [longitude, latitude]. */
+function segmentsCross([x1, y1]: [number, number], [x2, y2]: [number, number],
+  [x3, y3]: [number, number], [x4, y4]: [number, number]) {
+  const side = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) =>
+    (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  const first = side(x3, y3, x4, y4, x1, y1), second = side(x3, y3, x4, y4, x2, y2);
+  const third = side(x1, y1, x2, y2, x3, y3), fourth = side(x1, y1, x2, y2, x4, y4);
+  return (first > 0) !== (second > 0) && (third > 0) !== (fourth > 0);
+}
+
+/**
+ * True when the drive has to cross the Likoni channel, so the ferry or the Dongo
+ * Kundu bypass is needed. A start and an end on the same shore give false, also for
+ * places next to the creek, where one latitude cannot tell the two shores apart.
+ */
+export function crossesMombasaChannel(origin: Coordinate, destination: Coordinate) {
+  const inCoast = (point: Coordinate) => point.latitude > -4.9 && point.latitude < -3.5 &&
+    point.longitude > 39.3 && point.longitude < 39.95;
+  if (!inCoast(origin) || !inCoast(destination)) return false;
+  const from: [number, number] = [origin.longitude, origin.latitude];
+  const to: [number, number] = [destination.longitude, destination.latitude];
+  return LIKONI_CHANNEL.slice(1).some((point, index) =>
+    segmentsCross(from, to, LIKONI_CHANNEL[index], point));
+}
+
+/** A ferry leg inside the Likoni/Mtongwe channel, i.e. the one the bypass replaces. */
+function routeUsesMombasaFerry(route: Route): boolean {
+  return route.Legs?.some(leg => {
+    if (leg.Type !== "Ferry" && leg.TravelMode !== "Ferry" && !leg.FerryLegDetails) return false;
+    const line = leg.Geometry?.LineString;
+    if (!line?.length) return false;
+    return line.some(([longitude, latitude]) => latitude > -4.12 && latitude < -4.02 &&
+      longitude > 39.60 && longitude < 39.72);
+  }) === true;
 }
 
 export function normalizeAmazonDriverRoute(routes: Route[], avoidFerries: boolean) {
-  const route = routes.find(candidate => !avoidFerries || !routeUsesFerry(candidate));
-  if (avoidFerries && routes.length && !route) throw noFerryFreeRoute();
+  // Ferry avoidance is a preference in the provider (best-effort), so a returned
+  // route may still contain a ferry. Keep a road route when one exists, otherwise
+  // show the ferry route and say so instead of failing the whole preview.
+  const ferryFree = routes.find(candidate => !routeUsesFerry(candidate));
+  const route = (avoidFerries ? ferryFree : undefined) ?? routes[0];
+  if (!route) throw new DriverError(422, "NO_DRIVING_ROUTE", "No driving route was found to that destination.");
   const unavailable = () => new DriverError(422, "NO_DRIVING_ROUTE", "No driving route was found to that destination.");
   const legs = route?.Legs;
   if (!route || !legs?.length) throw unavailable();
@@ -49,7 +107,7 @@ export function normalizeAmazonDriverRoute(routes: Route[], avoidFerries: boolea
   for (const leg of legs) {
     const line = leg.Geometry?.LineString;
     const vehicle = leg.VehicleLegDetails;
-    const ferry = leg.Type === "Ferry" || !!leg.FerryLegDetails;
+    const ferry = leg.Type === "Ferry" || leg.TravelMode === "Ferry" || !!leg.FerryLegDetails;
     const summary = ferry ? leg.FerryLegDetails?.Summary?.Overview : vehicle?.Summary?.Overview;
     if (!line || line.length < 2 || line.length > 16_000 ||
         !line.every(point => point.length === 2 && point.every(Number.isFinite)) ||
@@ -87,17 +145,47 @@ export function normalizeAmazonDriverRoute(routes: Route[], avoidFerries: boolea
     }
   }
   if (durationSeconds <= 0 || distanceMeters <= 0) throw unavailable();
+  const includesFerry = routeUsesFerry(route);
   return { provider: "amazon-location", points, distanceMeters: Math.round(distanceMeters),
-    durationSeconds: Math.round(durationSeconds), includesFerry: routeUsesFerry(route), maneuvers: maneuvers.slice(0, 120) };
+    durationSeconds: Math.round(durationSeconds), includesFerry,
+    ...(avoidFerries && includesFerry ? { ferryAvoidanceFailed: true } : {}),
+    maneuvers: maneuvers.slice(0, 120) };
+}
+
+async function requestAmazonRoutes(
+  origin: Coordinate, destination: Coordinate, avoidFerries: boolean, viaDongoKundu: boolean,
+) {
+  const response = await new GeoRoutesClient({ region: region(), maxAttempts: 1 }).send(new CalculateRoutesCommand({
+    Origin: [origin.longitude, origin.latitude], Destination: [destination.longitude, destination.latitude],
+    TravelMode: "Car", OptimizeRoutingFor: "ShortestRoute", LegGeometryFormat: "Simple", TravelStepType: "TurnByTurn",
+    Languages: ["en"], ...(avoidFerries ? { Avoid: { Ferries: true }, MaxAlternatives: viaDongoKundu ? 0 : 2 } : {}),
+    ...(viaDongoKundu ? { Waypoints: [{ Position: [...MTESA_BRIDGE], PassThrough: true }] } : {}),
+  }), { abortSignal: AbortSignal.timeout(12_000) }).catch(() => { throw providerUnavailable(); });
+  return response.Routes ?? [];
 }
 
 export async function calculateAmazonDriverRoute(origin: Coordinate, destination: Coordinate, avoidFerries: boolean) {
-  const response = await new GeoRoutesClient({ region: region(), maxAttempts: 1 }).send(new CalculateRoutesCommand({
-    Origin: [origin.longitude, origin.latitude], Destination: [destination.longitude, destination.latitude],
-    TravelMode: "Car", OptimizeRoutingFor: "FastestRoute", LegGeometryFormat: "Simple", TravelStepType: "TurnByTurn",
-    Languages: ["en"], ...(avoidFerries ? { Avoid: { Ferries: true }, MaxAlternatives: 2 } : {}),
-  }), { abortSignal: AbortSignal.timeout(12_000) }).catch(() => { throw providerUnavailable(); });
-  return normalizeAmazonDriverRoute(response.Routes ?? [], avoidFerries);
+  // Amazon treats ferry avoidance as a preference and will hand back a ferry route
+  // when its fastest search finds one. South Coast trips get the Dongo Kundu
+  // bypass as a pass-through, so the road route is calculated instead of the
+  // Likoni ferry. If that fails, fall back to the plain ferry preference.
+  const viaDongoKundu = avoidFerries && crossesMombasaChannel(origin, destination);
+  let routes: Route[];
+  try {
+    routes = await requestAmazonRoutes(origin, destination, avoidFerries, viaDongoKundu);
+  } catch (error) {
+    if (!viaDongoKundu) throw error;
+    routes = await requestAmazonRoutes(origin, destination, avoidFerries, false);
+  }
+  if (avoidFerries && routes.length && routes.every(routeUsesFerry) && !viaDongoKundu) {
+    // The channel may not be obvious from the endpoints (e.g. a stale fix); retry
+    // through the bypass only when the returned ferry really is the Likoni one.
+    if (routes.some(routeUsesMombasaFerry)) {
+      const bypass = await requestAmazonRoutes(origin, destination, avoidFerries, true).catch(() => null);
+      if (bypass?.length) routes = bypass;
+    }
+  }
+  return normalizeAmazonDriverRoute(routes, avoidFerries);
 }
 
 export async function satelliteTile(z: string, x: string, y: string): Promise<Response> {
