@@ -57,7 +57,10 @@ export async function financeOverview() {
   const feeRevenueMinor =
     normalBalance("mireli_platform_fees_revenue", totals) + normalBalance("mireli_payout_fees_revenue", totals);
   const operatingExpensesMinor = normalBalance("operating_expense", totals);
-  const restrictedMinor = liabilities.totalMinor + unsettledMinor + founderPayableMinor + clearingMinor;
+  const paymentChargesMinor = normalBalance("payment_charges_expense", totals);
+  const taxProvisionsMinor = normalBalance("tax_provision", totals);
+  const reservesMinor = normalBalance("company_reserves", totals);
+  const restrictedMinor = liabilities.totalMinor + unsettledMinor + founderPayableMinor + clearingMinor + taxProvisionsMinor;
   const freeCompanyCashMinor = collectionsMinor - restrictedMinor;
   const walletAvailable = wallets.reduce((sum, wallet) => sum + wallet.availableMinor, 0);
   const walletReserved = wallets.reduce((sum, wallet) => sum + wallet.reservedMinor, 0);
@@ -87,7 +90,10 @@ export async function financeOverview() {
       commissionRevenueMinor,
       feeRevenueMinor,
       operatingExpensesMinor,
-      distributableMinor: Math.max(0, commissionRevenueMinor + feeRevenueMinor - operatingExpensesMinor),
+      paymentChargesMinor,
+      taxProvisionsMinor,
+      reservesMinor,
+      distributableMinor: Math.max(0, commissionRevenueMinor + feeRevenueMinor - operatingExpensesMinor - paymentChargesMinor - taxProvisionsMinor - reservesMinor),
       restrictedMinor,
       freeCompanyCashMinor,
       liquidityCoverageRatio: liabilities.totalMinor > 0

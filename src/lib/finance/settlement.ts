@@ -30,9 +30,15 @@ import {
   formatMinor,
   nairobiMonthRange,
   previousNairobiPeriod,
-  splitByBps,
 } from "./money";
 import { submitWithdrawal, withdrawalReference } from "./withdrawals";
+import {
+  DEFAULT_DISBURSEMENT_DAY,
+  FOUNDER_DEFINITIONS,
+  computeFounderAllocation,
+  parseFounderSharesJson,
+  type FounderShare as PolicyFounderShare,
+} from "./founder-policy";
 
 type Client = Prisma.TransactionClient;
 
@@ -78,11 +84,49 @@ type SettlementTotals = {
   payoutsMinor: number;
   refundsMinor: number;
   operatingExpensesMinor: number;
+  paymentChargesMinor: number;
+  taxProvisionsMinor: number;
+  reservesMinor: number;
+  /** Eligible profit after all deductions, before the retention split. */
+  eligibleProfitMinor: number;
+  /** Backwards-compatible alias of eligibleProfitMinor for older callers. */
   distributableMinor: number;
   driverLiabilityMinor: number;
   companyCashMinor: number;
   restrictedMinor: number;
 };
+
+type SettlementPolicy = {
+  shares: PolicyFounderShare[];
+  retentionBps: number;
+  disbursementDay: number;
+  source: "active_policy" | "proposed_default";
+};
+
+/** Active approved policy, or the proposed 30% / 50-50 default before approval. */
+export async function resolveSettlementPolicy(): Promise<SettlementPolicy> {
+  const active = await db.founderPolicy.findFirst({
+    where: { status: "approved", active: true },
+    orderBy: { version: "desc" },
+  });
+  if (active) {
+    const shares = parseFounderSharesJson(active.sharesJson);
+    if (shares.length === 2) {
+      return {
+        shares,
+        retentionBps: active.retentionBps,
+        disbursementDay: active.disbursementDay,
+        source: "active_policy",
+      };
+    }
+  }
+  return {
+    shares: FOUNDER_DEFINITIONS.map((share) => ({ ...share })),
+    retentionBps: 3000,
+    disbursementDay: DEFAULT_DISBURSEMENT_DAY,
+    source: "proposed_default",
+  };
+}
 
 /** Read-only projection of a period, shared by the preview and the close. */
 export async function settlementFigures(period: string): Promise<SettlementTotals> {
@@ -105,11 +149,18 @@ export async function settlementFigures(period: string): Promise<SettlementTotal
   const clearingBalance = normalBalance("payout_clearing", lifetimeTotals);
   const unsettled = normalBalance("unsettled_fare_liability", lifetimeTotals);
   const founderPayable = normalBalance("founder_distributions_payable", lifetimeTotals);
+  const taxProvision = normalBalance("tax_provision", lifetimeTotals);
   const commissionMinor = periodTotals.mireli_commission_revenue.creditMinor;
   const feesMinor = periodTotals.mireli_platform_fees_revenue.creditMinor + periodTotals.mireli_payout_fees_revenue.creditMinor;
   const operatingExpensesMinor = periodTotals.operating_expense.debitMinor;
-  const distributableMinor = Math.max(0, commissionMinor + feesMinor - operatingExpensesMinor);
-  const restrictedMinor = liabilities.totalMinor + unsettled + founderPayable + clearingBalance;
+  const paymentChargesMinor = periodTotals.payment_charges_expense.debitMinor;
+  const taxProvisionsMinor = periodTotals.tax_provision.creditMinor;
+  const reservesMinor = periodTotals.company_reserves.creditMinor;
+  const eligibleProfitMinor = Math.max(
+    0,
+    commissionMinor + feesMinor - operatingExpensesMinor - paymentChargesMinor - taxProvisionsMinor - reservesMinor,
+  );
+  const restrictedMinor = liabilities.totalMinor + unsettled + founderPayable + clearingBalance + taxProvision;
   const freeCompanyCashMinor = collectionsBalance - restrictedMinor;
   void withdrawals;
   return {
@@ -120,7 +171,11 @@ export async function settlementFigures(period: string): Promise<SettlementTotal
     payoutsMinor: payouts._sum.amountMinor ?? 0,
     refundsMinor: (refunds._sum.amount ?? 0) * 100,
     operatingExpensesMinor,
-    distributableMinor,
+    paymentChargesMinor,
+    taxProvisionsMinor,
+    reservesMinor,
+    eligibleProfitMinor,
+    distributableMinor: eligibleProfitMinor,
     driverLiabilityMinor: liabilities.totalMinor,
     companyCashMinor: freeCompanyCashMinor,
     restrictedMinor,
@@ -138,7 +193,14 @@ function settlementDto(settlement: {
   payoutsMinor: number;
   refundsMinor: number;
   operatingExpensesMinor: number;
+  paymentChargesMinor?: number;
+  taxProvisionsMinor?: number;
+  reservesMinor?: number;
+  eligibleProfitMinor?: number;
+  retentionBps?: number;
+  retainedMinor?: number;
   distributableMinor: number;
+  autoClosed?: boolean;
   driverLiabilityMinor: number;
   companyCashMinor: number;
   providerFundsVerified: boolean;
@@ -149,10 +211,12 @@ function settlementDto(settlement: {
 }, distributions: {
   id: string;
   ownerName: string;
+  founderKey?: string | null;
   shareBps: number;
   amountMinor: number;
   status: string;
   payoutPhone: string | null;
+  retryCount?: number;
   paidAt: Date | null;
   failureReason: string | null;
 }[] = []) {
@@ -167,7 +231,14 @@ function settlementDto(settlement: {
     payoutsMinor: settlement.payoutsMinor,
     refundsMinor: settlement.refundsMinor,
     operatingExpensesMinor: settlement.operatingExpensesMinor,
+    paymentChargesMinor: settlement.paymentChargesMinor ?? 0,
+    taxProvisionsMinor: settlement.taxProvisionsMinor ?? 0,
+    reservesMinor: settlement.reservesMinor ?? 0,
+    eligibleProfitMinor: settlement.eligibleProfitMinor ?? settlement.distributableMinor,
+    retentionBps: settlement.retentionBps ?? 3000,
+    retainedMinor: settlement.retainedMinor ?? 0,
     distributableMinor: settlement.distributableMinor,
+    autoClosed: settlement.autoClosed ?? false,
     driverLiabilityMinor: settlement.driverLiabilityMinor,
     companyCashMinor: settlement.companyCashMinor,
     providerFundsVerified: settlement.providerFundsVerified,
@@ -178,10 +249,12 @@ function settlementDto(settlement: {
     distributions: distributions.map((distribution) => ({
       id: distribution.id,
       ownerName: distribution.ownerName,
+      founderKey: distribution.founderKey ?? null,
       shareBps: distribution.shareBps,
       amountMinor: distribution.amountMinor,
       status: distribution.status,
       payoutPhone: distribution.payoutPhone,
+      retryCount: distribution.retryCount ?? 0,
       paidAt: distribution.paidAt?.toISOString() ?? null,
       failureReason: distribution.failureReason,
     })),
@@ -192,57 +265,67 @@ function settlementDto(settlement: {
 export async function previewSettlement(period?: string) {
   const target = period || previousNairobiPeriod();
   const { end } = nairobiMonthRange(target);
-  const figures = await settlementFigures(target);
-  const shares = founderShares((await config()).founderSharesJson);
-  const wholeMinor = Math.floor(figures.distributableMinor / 100) * 100;
-  // Split in whole shillings so every founder payout is a whole-shilling
-  // amount and the parts still add back to the distributable total.
-  const distributions = shares.length && wholeMinor > 0
-    ? splitByBps(wholeMinor / 100, shares).map((row) => ({ ...row, amountMinor: row.amountMinor * 100 }))
-    : [];
+  const [figures, policy] = await Promise.all([settlementFigures(target), resolveSettlementPolicy()]);
+  const allocation = computeFounderAllocation(figures.eligibleProfitMinor, policy.retentionBps);
   return {
     period: target,
     endedAt: end.toISOString(),
     figures,
-    shares,
-    distributions,
+    shares: policy.shares,
+    policySource: policy.source,
+    retentionBps: allocation.retentionBps,
+    retainedMinor: allocation.retainedMinor,
+    eligibleProfitMinor: allocation.eligibleProfitMinor,
+    distributableMinor: allocation.distributableMinor,
+    distributions: allocation.shares.map((row) => ({
+      key: row.key,
+      name: row.name,
+      shareBps: row.shareBps,
+      amountMinor: row.amountMinor,
+    })),
     freeCompanyCashMinor: figures.companyCashMinor,
-    canDistribute: figures.companyCashMinor >= wholeMinor && wholeMinor > 0 && shares.length > 0,
-    note: "Distributable profit is commission and fees minus operating expenses. It never includes driver earnings or unsettled passenger fares.",
+    canDistribute: figures.companyCashMinor >= allocation.distributableMinor && allocation.distributableMinor > 0,
+    note: "Eligible profit = commission + fees - operating expenses - payment charges - tax provisions - reserves. It never includes driver earnings, unsettled fares or gross collections. The retention policy is applied after eligible profit; any indivisible remainder is retained.",
   };
 }
 
 /** Close a period. Idempotent: closing a closed period returns it. */
-export async function closeSettlement(body: Record<string, unknown>, actor: { id: string; name: string; identifier?: string }) {
-  const period = typeof body.period === "string" && body.period ? body.period : previousNairobiPeriod();
+export async function closeSettlement(
+  body: Record<string, unknown>,
+  actor: { id: string; name: string; identifier?: string },
+  options: { now?: Date } = {},
+) {
+  const now = options.now ?? new Date();
+  const period = typeof body.period === "string" && body.period ? body.period : previousNairobiPeriod(now);
   const { end } = nairobiMonthRange(period);
-  if (end.getTime() > Date.now() + 3_600_000) {
+  if (end.getTime() > now.getTime() + 3_600_000) {
     throw new DriverError(400, "PERIOD_NOT_CLOSED", "This financial period has not ended yet.");
   }
   const existing = await db.settlement.findUnique({ where: { period }, include: { distributions: true } });
   if (existing) return { duplicate: true, settlement: settlementDto(existing, existing.distributions) };
 
-  const platform = await config();
+  await config();
   const integrity = await ledgerIntegrity(db);
   if (!integrity.balanced) {
     throw new DriverError(409, "LEDGER_UNBALANCED", "The ledger is not balanced. Reconcile before closing the period.");
   }
-  const figures = await settlementFigures(period);
-  const wholeMinor = Math.floor(figures.distributableMinor / 100) * 100;
-  if (wholeMinor > figures.companyCashMinor) {
+  const [figures, policy] = await Promise.all([settlementFigures(period), resolveSettlementPolicy()]);
+  const allocation = computeFounderAllocation(figures.eligibleProfitMinor, policy.retentionBps);
+  if (allocation.distributableMinor > figures.companyCashMinor) {
     throw new DriverError(
       409,
       "RECONCILIATION_REQUIRED",
-      `Distributable profit ${formatMinor(wholeMinor)} exceeds uncommitted company cash ${formatMinor(Math.max(0, figures.companyCashMinor))}. Reconcile collections and liabilities first.`,
+      `Founders' distributable ${formatMinor(allocation.distributableMinor)} exceeds uncommitted company cash ${formatMinor(Math.max(0, figures.companyCashMinor))}. Reconcile collections and liabilities first.`,
     );
   }
-  const shares = founderShares(platform.founderSharesJson);
-  // A period can be closed before the founders' policy is recorded; it simply
-  // creates no distribution rows and cannot be approved until the policy exists.
-  const distributions = wholeMinor > 0 && shares.length
-    ? splitByBps(wholeMinor / 100, shares).map((row) => ({ ...row, amountMinor: row.amountMinor * 100 }))
-    : [];
+  const distributions = allocation.shares.map((row) => ({
+    key: row.key,
+    name: row.name,
+    shareBps: row.shareBps,
+    amountMinor: row.amountMinor,
+  }));
   const providerFundsVerified = body.providerFundsVerified === true;
+  const autoClosed = body.autoClosed === true;
 
   const settlement = await db.$transaction(async (tx) => {
     const created = await tx.settlement.create({
@@ -250,15 +333,20 @@ export async function closeSettlement(body: Record<string, unknown>, actor: { id
         period,
         status: "closed",
         ...figures,
-        distributableMinor: wholeMinor,
+        eligibleProfitMinor: allocation.eligibleProfitMinor,
+        retentionBps: allocation.retentionBps,
+        retainedMinor: allocation.retainedMinor,
+        distributableMinor: allocation.distributableMinor,
+        autoClosed,
         providerFundsVerified,
-        closedAt: new Date(),
+        closedAt: now,
         closedBy: actor.identifier ?? actor.id,
-        ...(distributions.length
+        ...(distributions.length && allocation.distributableMinor > 0
           ? {
               distributions: {
                 create: distributions.map((distribution) => ({
                   ownerName: distribution.name,
+                  founderKey: distribution.key,
                   shareBps: distribution.shareBps,
                   amountMinor: distribution.amountMinor,
                 })),
@@ -276,7 +364,11 @@ export async function closeSettlement(body: Record<string, unknown>, actor: { id
         action: "finance.settlement_closed",
         entity: "settlement",
         entityId: created.id,
-        metadata: JSON.stringify({ period, figures, distributions: distributions.length, providerFundsVerified }),
+        metadata: JSON.stringify({
+          period, figures, policySource: policy.source, retentionBps: allocation.retentionBps,
+          retainedMinor: allocation.retainedMinor, distributableMinor: allocation.distributableMinor,
+          distributions: distributions.length, providerFundsVerified, autoClosed,
+        }),
       },
     });
     return created;
@@ -288,7 +380,7 @@ export async function closeSettlement(body: Record<string, unknown>, actor: { id
     action: "money.settlement_closed",
     entity: "settlement",
     entityId: settlement.id,
-    metadata: { period, distributableMinor: wholeMinor },
+    metadata: { period, distributableMinor: allocation.distributableMinor, retainedMinor: allocation.retainedMinor },
   });
   return { duplicate: false, settlement: settlementDto(settlement, settlement.distributions) };
 }
@@ -374,7 +466,11 @@ export async function approveSettlement(
   return { duplicate: false, settlement: settlementDto(updated, updated.distributions) };
 }
 
-/** Send one approved founder distribution through the payout engine. */
+const IN_FLIGHT_WITHDRAWAL_STATES = ["requested", "reserved", "submitted", "processing", "unknown", "review_required"];
+
+/** Send one approved founder distribution through the payout engine.
+ *  Failed distributions can be retried once the previous withdrawal is
+ *  definitively failed. A succeeded or in-flight withdrawal is never resent. */
 export async function payDistribution(
   distributionId: string,
   body: Record<string, unknown>,
@@ -386,58 +482,113 @@ export async function payDistribution(
     include: { settlement: true },
   });
   if (!distribution) throw new DriverError(404, "NOT_FOUND", "Distribution not found.");
+  let previousWithdrawal: { id: string; status: string; reference: string } | null = null;
   if (distribution.withdrawalId) {
-    const existing = await db.withdrawal.findUnique({ where: { id: distribution.withdrawalId } });
-    if (existing) return { duplicate: true, withdrawalReference: existing.reference, status: existing.status };
+    previousWithdrawal = await db.withdrawal.findUnique({ where: { id: distribution.withdrawalId } });
+    if (previousWithdrawal) {
+      if (previousWithdrawal.status === "succeeded" || IN_FLIGHT_WITHDRAWAL_STATES.includes(previousWithdrawal.status)) {
+        return { duplicate: true, withdrawalReference: previousWithdrawal.reference, status: previousWithdrawal.status };
+      }
+      if (previousWithdrawal.status !== "failed") {
+        throw new DriverError(409, "DISTRIBUTION_NOT_RETRYABLE", "This distribution payout cannot be retried until finance reconciles it.");
+      }
+    }
   }
-  if (distribution.status !== "approved") {
-    throw new DriverError(409, "DISTRIBUTION_NOT_APPROVED", "Only an approved distribution can be paid.");
+  const isRetry = distribution.status === "failed";
+  if (distribution.status !== "approved" && !isRetry) {
+    throw new DriverError(409, "DISTRIBUTION_NOT_APPROVED", "Only an approved or failed distribution can be paid.");
+  }
+  if (isRetry && previousWithdrawal?.status !== "failed") {
+    throw new DriverError(409, "DISTRIBUTION_NOT_RETRYABLE", "The previous payout must be confirmed failed before retrying.");
   }
   if (!distribution.settlement.providerFundsVerified) {
     throw new DriverError(409, "PROVIDER_FUNDS_UNVERIFIED", "Confirm the merchant statement before paying a distribution.");
   }
-  const phone = daraja.toMpesaMsISDN(text(body.payoutPhone, "Founder M-PESA number", 9, 20));
+
+  // Prefer the approved beneficiary record for a named founder. Legacy rows
+  // without a founderKey can still use an explicitly supplied phone.
+  let phone: string | null = null;
+  if (distribution.founderKey) {
+    const beneficiary = await db.founderBeneficiary.findUnique({ where: { founderKey: distribution.founderKey } });
+    if (!beneficiary || beneficiary.status !== "approved") {
+      throw new DriverError(409, "BENEFICIARY_NOT_APPROVED", `Approve ${distribution.ownerName}'s payout account before paying.`);
+    }
+    if (beneficiary.method === "bank") {
+      throw new DriverError(503, "BANK_TRANSFER_NOT_CONFIGURED", "Bank-transfer payouts are not configured. No money was sent.");
+    }
+    if (beneficiary.method !== "mpesa" || !beneficiary.phone) {
+      throw new DriverError(409, "BENEFICIARY_NOT_APPROVED", "The founder payout account is not usable.");
+    }
+    phone = beneficiary.phone;
+  } else {
+    const supplied = text(body.payoutPhone, "Founder M-PESA number", 9, 20);
+    phone = daraja.toMpesaMsISDN(supplied);
+  }
   if (!phone) throw new DriverError(400, "INVALID_PHONE", "Enter a valid Safaricom M-PESA number.");
   if (distribution.amountMinor % 100 !== 0) {
     throw new DriverError(409, "INVALID_PAYOUT", "Distribution amounts must be whole shillings.");
   }
   const feeMinor = Math.min(platform.withdrawalFeeMinor, Math.max(0, distribution.amountMinor - 100));
   if (feeMinor % 100 !== 0) throw new DriverError(409, "INVALID_FEE_POLICY", "The payout fee must be whole shillings.");
+  const attemptNumber = (distribution.retryCount ?? 0) + 1;
+  const payoutPhone = phone;
 
-  const withdrawal = await db.$transaction(async (tx) => {
-    const claimed = await tx.founderDistribution.updateMany({
-      where: { id: distribution.id, status: "approved", withdrawalId: null },
-      data: { status: "submitted", payoutPhone: phone },
+  let withdrawal: { id: string };
+  try {
+    withdrawal = await db.$transaction(async (tx) => {
+      const claimed = await tx.founderDistribution.updateMany({
+        where: {
+          id: distribution.id,
+          status: distribution.status,
+          withdrawalId: distribution.withdrawalId ?? null,
+        },
+        data: { status: "submitted", payoutPhone, failureReason: null },
+      });
+      if (claimed.count !== 1) throw new DriverError(409, "DISTRIBUTION_CHANGED", "Refresh the distribution before paying it.");
+      const created = await tx.withdrawal.create({
+        data: {
+          reference: withdrawalReference(),
+          kind: "founder",
+          founderDistributionId: distribution.id,
+          idempotencyKey: `${distribution.id}:${attemptNumber}`,
+          amountMinor: distribution.amountMinor,
+          feeMinor,
+          receivedMinor: distribution.amountMinor - feeMinor,
+          status: "reserved",
+          destinationPhone: payoutPhone,
+          reservedAt: new Date(),
+        },
+      });
+      await postJournal(tx, {
+        sourceKey: `distribution_reserve:${created.id}`,
+        kind: "distribution",
+        description: `Founder distribution ${distribution.ownerName} (${distribution.settlement.period}) attempt ${attemptNumber}`,
+        actorId: actor.id,
+        actorRole: "admin",
+        withdrawalId: created.id,
+        founderDistributionId: distribution.id,
+        settlementId: distribution.settlementId,
+        postings: [
+          { account: "founder_distributions_payable", direction: "debit", amountMinor: distribution.amountMinor },
+          { account: "payout_clearing", direction: "credit", amountMinor: distribution.amountMinor },
+        ],
+      });
+      await tx.founderDistribution.update({
+        where: { id: distribution.id },
+        data: { withdrawalId: created.id, retryCount: attemptNumber },
+      });
+      return created;
     });
-    if (claimed.count !== 1) throw new DriverError(409, "DISTRIBUTION_CHANGED", "Refresh the distribution before paying it.");
-    const created = await tx.withdrawal.create({
-      data: {
-        reference: withdrawalReference(),
-        kind: "founder",
-        amountMinor: distribution.amountMinor,
-        feeMinor,
-        receivedMinor: distribution.amountMinor - feeMinor,
-        status: "reserved",
-        destinationPhone: phone,
-        reservedAt: new Date(),
-      },
-    });
-    await postJournal(tx, {
-      sourceKey: `distribution_reserve:${distribution.id}`,
-      kind: "distribution",
-      description: `Founder distribution ${distribution.ownerName} (${distribution.settlement.period})`,
-      actorId: actor.id,
-      actorRole: "admin",
-      withdrawalId: created.id,
-      settlementId: distribution.settlementId,
-      postings: [
-        { account: "founder_distributions_payable", direction: "debit", amountMinor: distribution.amountMinor },
-        { account: "payout_clearing", direction: "credit", amountMinor: distribution.amountMinor },
-      ],
-    });
-    await tx.founderDistribution.update({ where: { id: distribution.id }, data: { withdrawalId: created.id } });
-    return created;
-  });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      const raced = await db.withdrawal.findFirst({
+        where: { founderDistributionId: distribution.id },
+        orderBy: { requestedAt: "desc" },
+      });
+      if (raced) return { duplicate: true, withdrawalReference: raced.reference, status: raced.status };
+    }
+    throw error;
+  }
 
   try {
     await submitWithdrawal(withdrawal.id);
@@ -465,7 +616,7 @@ export async function payDistribution(
     action: "money.founder_distribution_submitted",
     entity: "founder_distribution",
     entityId: distribution.id,
-    metadata: { withdrawalReference: current.reference, amountMinor: current.amountMinor },
+    metadata: { withdrawalReference: current.reference, amountMinor: current.amountMinor, attemptNumber, retry: isRetry },
   });
   return { duplicate: false, withdrawalReference: current.reference, status: current.status };
 }

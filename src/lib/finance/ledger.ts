@@ -27,8 +27,11 @@ export const ACCOUNT_CODES = [
   "mireli_platform_fees_revenue",
   "mireli_payout_fees_revenue",
   "mireli_operating_funds",
+  "company_reserves",
   "founder_distributions_payable",
+  "tax_provision",
   "operating_expense",
+  "payment_charges_expense",
   "promotional_fare_expense",
 ] as const;
 
@@ -48,8 +51,11 @@ export const ACCOUNT_TYPE: Record<AccountCode, "asset" | "liability" | "revenue"
   mireli_platform_fees_revenue: "revenue",
   mireli_payout_fees_revenue: "revenue",
   mireli_operating_funds: "equity",
+  company_reserves: "equity",
   founder_distributions_payable: "equity",
+  tax_provision: "liability",
   operating_expense: "expense",
+  payment_charges_expense: "expense",
   promotional_fare_expense: "expense",
 };
 
@@ -86,6 +92,7 @@ export type JournalParams = {
   airportTransferId?: string | null;
   tripId?: string | null;
   withdrawalId?: string | null;
+  founderDistributionId?: string | null;
   settlementId?: string | null;
   reversalOfId?: string | null;
   postings: Posting[];
@@ -142,6 +149,7 @@ export async function postJournal(tx: Client, params: JournalParams): Promise<Jo
         airportTransferId: params.airportTransferId ?? null,
         tripId: params.tripId ?? null,
         withdrawalId: params.withdrawalId ?? null,
+        founderDistributionId: params.founderDistributionId ?? null,
         settlementId: params.settlementId ?? null,
         reversalOfId: params.reversalOfId ?? null,
         postings: {

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   settlementCreate: vi.fn(),
   auditLogCreate: vi.fn(),
   platformConfigFindUnique: vi.fn(),
+  founderPolicyFindFirst: vi.fn(),
   withdrawalAggregate: vi.fn(),
   refundAggregate: vi.fn(),
   transaction: vi.fn(),
@@ -19,6 +20,7 @@ vi.mock("@/lib/db", () => ({
     $queryRaw: mocks.queryRaw,
     settlement: { findUnique: mocks.settlementFindUnique, findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     platformConfig: { findUnique: mocks.platformConfigFindUnique, update: vi.fn() },
+    founderPolicy: { findFirst: mocks.founderPolicyFindFirst },
     withdrawal: { aggregate: mocks.withdrawalAggregate, findMany: vi.fn(), findUnique: vi.fn(), count: vi.fn() },
     refundRecord: { aggregate: mocks.refundAggregate },
     founderDistribution: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
@@ -50,9 +52,10 @@ beforeEach(() => {
   mocks.groupBy.mockResolvedValue(balancedRows);
   mocks.queryRaw.mockResolvedValue([]);
   mocks.settlementFindUnique.mockResolvedValue(null);
+  mocks.founderPolicyFindFirst.mockResolvedValue(null);
   mocks.platformConfigFindUnique.mockResolvedValue({
     id: "main",
-    founderSharesJson: '[{"name":"Amina","shareBps":6000},{"name":"Ben","shareBps":4000}]',
+    founderSharesJson: "[]",
     adminEmails: '["demitri@mireli.co.ke","admin@mireli.co.ke"]',
     withdrawalFeeMinor: 0,
   });
@@ -96,41 +99,76 @@ describe("monthly settlement safeguards", () => {
     mocks.groupBy.mockResolvedValue([]);
     const result = await closeSettlement({ period: "2026-11" }, actor);
     expect(result.settlement.distributableMinor).toBe(0);
+    expect(result.settlement.retainedMinor).toBe(0);
     const created = mocks.settlementCreate.mock.calls[0][0].data as { distributions?: unknown };
     expect(created.distributions).toBeUndefined();
   });
 
-  it("closes a balanced period and splits profit by the configured shares", async () => {
+  it("closes a balanced period: 30% retained and 50/50 between Mohammed and Demitrios", async () => {
     const result = await closeSettlement({ period: "2026-11", providerFundsVerified: true }, actor);
 
     expect(result.duplicate).toBe(false);
-    expect(result.settlement.distributableMinor).toBe(50_000);
+    // Eligible profit 50,000 minor. 30% retained = 15,000. Pool 35,000 → 17,500 each.
+    expect(result.settlement.eligibleProfitMinor).toBe(50_000);
+    expect(result.settlement.retainedMinor).toBe(15_000);
+    expect(result.settlement.distributableMinor).toBe(35_000);
+    expect(result.settlement.retentionBps).toBe(3000);
     const created = mocks.settlementCreate.mock.calls[0][0].data as {
-      distributions: { create: { ownerName: string; amountMinor: number }[] };
+      distributions: { create: { ownerName: string; founderKey: string; shareBps: number; amountMinor: number }[] };
       distributableMinor: number;
+      eligibleProfitMinor: number;
+      retainedMinor: number;
       driverEarningsMinor: number;
     };
-    // Distributable is commission + fees only — never the driver's earnings.
-    expect(created.distributableMinor).toBe(50_000);
+    // Distributable is company revenue minus deductions — never driver earnings.
+    expect(created.eligibleProfitMinor).toBe(50_000);
+    expect(created.retainedMinor).toBe(15_000);
+    expect(created.distributableMinor).toBe(35_000);
     expect(created.driverEarningsMinor).toBe(650_000);
     expect(created.distributions.create).toEqual([
-      { ownerName: "Amina", shareBps: 6000, amountMinor: 30_000 },
-      { ownerName: "Ben", shareBps: 4000, amountMinor: 20_000 },
+      { ownerName: "Mohammed", founderKey: "mohammed", shareBps: 5000, amountMinor: 17_500 },
+      { ownerName: "Demitrios", founderKey: "demitrios", shareBps: 5000, amountMinor: 17_500 },
     ]);
-    expect(created.distributions.create.reduce((sum, row) => sum + row.amountMinor, 0)).toBe(50_000);
+    expect(created.distributions.create.reduce((sum, row) => sum + row.amountMinor, 0)).toBe(35_000);
+    expect(created.retainedMinor + created.distributions.create.reduce((sum, row) => sum + row.amountMinor, 0))
+      .toBe(created.eligibleProfitMinor);
   });
 
-  it("closes without distributions when no founder policy exists yet", async () => {
-    mocks.platformConfigFindUnique.mockResolvedValue({
-      id: "main",
-      founderSharesJson: "[]",
-      adminEmails: "[]",
-      withdrawalFeeMinor: 0,
+  it("uses an approved active policy when one exists", async () => {
+    mocks.founderPolicyFindFirst.mockResolvedValue({
+      id: "policy-1",
+      version: 2,
+      sharesJson: '[{"key":"mohammed","name":"Mohammed","shareBps":5000},{"key":"demitrios","name":"Demitrios","shareBps":5000}]',
+      retentionBps: 4000,
+      disbursementDay: 5,
+      status: "approved",
+      active: true,
     });
     const result = await closeSettlement({ period: "2026-11" }, actor);
-    expect(result.settlement.distributions).toEqual([]);
-    const created = mocks.settlementCreate.mock.calls[0][0].data as { distributions?: unknown };
-    expect(created.distributions).toBeUndefined();
+    expect(result.settlement.retentionBps).toBe(4000);
+    expect(result.settlement.retainedMinor).toBe(20_000);
+    expect(result.settlement.distributableMinor).toBe(30_000);
+    expect(result.settlement.distributions.map((row) => row.amountMinor)).toEqual([15_000, 15_000]);
+  });
+
+  it("deducts payment charges, tax provisions and reserves before calculating profit", async () => {
+    mocks.groupBy.mockResolvedValue([
+      ...balancedRows,
+      { accountId: "operating_expense", direction: "debit", _sum: { amountMinor: 2_000 } },
+      { accountId: "payment_charges_expense", direction: "debit", _sum: { amountMinor: 1_500 } },
+      { accountId: "tax_provision", direction: "credit", _sum: { amountMinor: 2_500 } },
+      { accountId: "company_reserves", direction: "credit", _sum: { amountMinor: 1_000 } },
+    ]);
+    const result = await closeSettlement({ period: "2026-11" }, actor);
+    // 50,000 revenue − 2,000 − 1,500 − 2,500 − 1,000 = 43,000 eligible (KSh 430).
+    // 30% retention = KSh 129; pool KSh 301 → KSh 150 each, odd KSh 1 retained.
+    expect(result.settlement.paymentChargesMinor).toBe(1_500);
+    expect(result.settlement.taxProvisionsMinor).toBe(2_500);
+    expect(result.settlement.reservesMinor).toBe(1_000);
+    expect(result.settlement.eligibleProfitMinor).toBe(43_000);
+    expect(result.settlement.retainedMinor).toBe(13_000);
+    expect(result.settlement.distributableMinor).toBe(30_000);
+    expect(result.settlement.distributions.map((row) => row.amountMinor)).toEqual([15_000, 15_000]);
   });
 
   it("returns the existing close instead of closing a period twice", async () => {
@@ -150,14 +188,18 @@ describe("monthly settlement safeguards", () => {
   });
 
   it("does not allow a period that has not ended to be closed", async () => {
-    await expect(closeSettlement({ period: "2099-01" }, actor)).rejects.toMatchObject({ code: "PERIOD_NOT_CLOSED" });
+    await expect(closeSettlement({ period: "2099-01" }, actor, { now: new Date("2026-12-29T10:00:00+03:00") }))
+      .rejects.toMatchObject({ code: "PERIOD_NOT_CLOSED" });
   });
 
-  it("previews the next period with founder amounts that add back", async () => {
+  it("previews the next period with retention and founder amounts that add back", async () => {
     const preview = await previewSettlement("2026-11");
-    expect(preview.figures.distributableMinor).toBe(50_000);
-    expect(preview.canDistribute).toBe(true);
-    expect(preview.distributions.reduce((sum, row) => sum + row.amountMinor, 0)).toBe(50_000);
+    expect(preview.figures.eligibleProfitMinor).toBe(50_000);
+    expect(preview.retainedMinor).toBe(15_000);
+    expect(preview.distributableMinor).toBe(35_000);
+    expect(preview.distributions.reduce((sum, row) => sum + row.amountMinor, 0)).toBe(35_000);
+    expect(preview.distributions.map((row) => row.amountMinor)).toEqual([17_500, 17_500]);
     expect(preview.distributions.every((row) => row.amountMinor % 100 === 0)).toBe(true);
+    expect(preview.canDistribute).toBe(true);
   });
 });

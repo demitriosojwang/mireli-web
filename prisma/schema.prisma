@@ -719,6 +719,7 @@ model JournalEntry {
   airportTransfer AirportTransfer? @relation(fields: [airportTransferId], references: [id], onDelete: SetNull)
   tripId       String?
   withdrawalId String?
+  founderDistributionId String?
   settlementId String?
   reversalOfId String?
   createdAt    DateTime        @default(now())
@@ -808,9 +809,13 @@ model Withdrawal {
   reversedAt         DateTime?
   updatedAt          DateTime            @updatedAt
   attempts           WithdrawalAttempt[]
+  founderDistributionId String?
+  founderDistribution FounderDistribution? @relation(fields: [founderDistributionId], references: [id], onDelete: SetNull)
   @@unique([driverId, idempotencyKey])
+  @@unique([founderDistributionId, idempotencyKey])
   @@index([driverId, requestedAt])
   @@index([status, requestedAt])
+  @@index([founderDistributionId])
 }
 
 // A single provider submission. The callback capability hash is unique, so a
@@ -845,7 +850,14 @@ model Settlement {
   payoutsMinor           Int                   @default(0)
   refundsMinor           Int                   @default(0)
   operatingExpensesMinor Int                   @default(0)
+  paymentChargesMinor    Int                   @default(0)
+  taxProvisionsMinor     Int                   @default(0)
+  reservesMinor          Int                   @default(0)
+  eligibleProfitMinor    Int                   @default(0)
+  retentionBps           Int                   @default(3000)
+  retainedMinor          Int                   @default(0)
   distributableMinor     Int                   @default(0)
+  autoClosed             Boolean               @default(false)
   driverLiabilityMinor   Int                   @default(0)
   companyCashMinor       Int                   @default(0)
   providerFundsVerified  Boolean               @default(false)
@@ -861,6 +873,7 @@ model FounderDistribution {
   settlementId     String
   settlement       Settlement  @relation(fields: [settlementId], references: [id])
   ownerName        String
+  founderKey       String?
   shareBps         Int
   amountMinor      Int
   status           String      @default("pending") // pending | approved | submitted | paid | failed
@@ -869,10 +882,57 @@ model FounderDistribution {
   approvedAt       DateTime?
   secondApproverId String?
   withdrawalId     String?     @unique
+  retryCount       Int         @default(0)
   paidAt           DateTime?
   failureReason    String?
   createdAt        DateTime    @default(now())
+  withdrawals      Withdrawal[]
   @@unique([settlementId, ownerName])
+  @@index([founderKey, status])
+}
+
+// Immutable, versioned founder distribution policy. Approval needs a second
+// listed administrator; activation makes it authoritative for new closes.
+model FounderPolicy {
+  id               String   @id @default(cuid())
+  version          Int      @unique
+  sharesJson       String
+  retentionBps     Int      @default(3000)
+  disbursementDay  Int      @default(5)
+  status           String   @default("draft") // draft | approved | retired
+  active           Boolean  @default(false)
+  createdBy        String
+  approvedBy       String?
+  secondApproverId String?
+  approvedAt       DateTime?
+  activatedBy      String?
+  activatedAt      DateTime?
+  note             String?
+  createdAt        DateTime @default(now())
+  @@index([status, active])
+}
+
+// Verified payout beneficiary for one founder. Every change starts pending and
+// needs a second, different administrator before payouts may use it.
+model FounderBeneficiary {
+  id               String   @id @default(cuid())
+  founderKey       String   @unique
+  name             String
+  method           String   @default("mpesa") // mpesa | bank
+  phone            String?
+  bankName         String?
+  bankCode         String?
+  accountName      String?
+  accountNumber    String?
+  status           String   @default("pending_approval") // pending_approval | approved | disabled
+  version          Int      @default(1)
+  requestedBy      String
+  approvedBy       String?
+  secondApproverId String?
+  approvedAt       DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  @@index([status])
 }
 
 // ─── Service catalogue & versioned pricing ───────────────────────────────────

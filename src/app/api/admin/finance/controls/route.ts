@@ -78,17 +78,12 @@ export async function POST(req: Request) {
       data.withdrawalDailyCount = integer(body.withdrawalDailyCount, "Daily count", 1, 20);
     }
     if (body.settlementDay !== undefined) data.settlementDay = integer(body.settlementDay, "Settlement day", 1, 28);
-    if (body.founderShares !== undefined) {
-      if (!Array.isArray(body.founderShares)) {
-        throw new DriverError(400, "INVALID_INPUT", "Founder shares must be a list.");
-      }
-      const shares = body.founderShares.map((row) => {
-        const record = (row ?? {}) as Record<string, unknown>;
-        return { name: text(record.name, "Founder name", 2, 80), shareBps: integer(record.shareBps, "Share", 0, 10000) };
-      });
-      // Validate through the same policy reader the settlement uses.
-      founderShares(JSON.stringify(shares));
-      data.founderSharesJson = JSON.stringify(shares);
+    if (body.founderShares !== undefined || body.retentionBps !== undefined) {
+      throw new DriverError(
+        409,
+        "FOUNDER_POLICY_GOVERNED",
+        "Founder shares and retention are governed by the versioned Founder Policy. Use the Founders workflow with second-administrator approval.",
+      );
     }
     if (body.payoutReason !== undefined) text(body.payoutReason, "Reason", 5, 300);
 

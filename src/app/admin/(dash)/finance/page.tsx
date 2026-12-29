@@ -328,16 +328,14 @@ function ControlsTab() {
       <Card>
         <CardContent className="space-y-2 p-4 text-sm">
           <p className="font-semibold">Founder distribution policy</p>
-          {controls.founderShares.length === 0
-            ? <p className="text-xs text-muted-foreground">No policy configured. A close cannot distribute profit until the founders&apos; agreed shares are recorded.</p>
-            : controls.founderShares.map((share) => (
-                <div key={share.name} className="flex items-center justify-between border-b py-1 text-xs last:border-0">
-                  <span>{share.name}</span>
-                  <span className="tabular-nums">{(share.shareBps / 100).toFixed(2)}%</span>
-                </div>
-              ))}
           <p className="text-xs text-muted-foreground">
-            Two different listed administrators must close and approve a period. Shares must total exactly 100%.
+            The 50/50 split between Mohammed and Demitrios, the retention policy and payout accounts are governed by
+            versioned, second-administrator-approved rules in the Founders tab. The old configurable shares below are
+            read-only history and no longer drive settlement.
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Two different listed administrators must close and approve a period. Founder payments use the approved
+            beneficiary account from the Founders tab.
             Administrators: {controls.administrators.join(", ") || "none configured"}.
           </p>
         </CardContent>
@@ -401,8 +399,9 @@ function SettlementsTab() {
         <CardContent className="space-y-2 p-4">
           <p className="flex items-center gap-1.5 text-sm font-semibold"><PiggyBank className="h-4 w-4 text-accent" /> Close the previous period</p>
           <p className="text-xs text-muted-foreground">
-            Distributable profit is commission and fees minus recorded operating expenses. It never includes driver
-            earnings or unsettled passenger fares, and the close is refused when profit exceeds free company cash.
+            Distributable profit is commission and fees minus operating expenses, payment charges, tax provisions and
+            reserves, then minus the approved retention. It never includes driver earnings or unsettled passenger fares,
+            and the close is refused when profit exceeds free company cash.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" onClick={loadPreview} disabled={busy}>Preview</Button>
