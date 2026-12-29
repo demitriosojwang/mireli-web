@@ -11,6 +11,7 @@ import { ACTIVE_BOOKING_STATUSES, BOOKING_MACHINE, casUpdateMany } from "@/lib/s
 import { computeAllocation, resolveCommissionPolicy } from "@/lib/finance/commission";
 import { kesToMinor } from "@/lib/finance/money";
 import { creditTripEarnings, postCollection } from "@/lib/finance/wallet";
+import { confirmCityRidePayment } from "@/lib/city-rides/payment";
 import {
   calculateLateCancellationCredit,
   describeCancellationCutoff,
@@ -778,6 +779,23 @@ export async function runReconciliationSweep(
       receipt: tx.mpesaReceipt || tx.checkoutRequestId, checkoutRequestId: tx.checkoutRequestId,
     })) summary.recoveredPayments++;
   }
+  // A confirmed City Ride payment may also have arrived before its collection
+  // journal was written (for example, a crash between callback and transaction).
+  const confirmedCityRides = await db.mpesaTransaction.findMany({
+    where: {
+      status: "confirmed",
+      cityRideBookingId: { not: null },
+      cityRideBooking: { is: { paymentStatus: "unpaid" } },
+    },
+    orderBy: { createdAt: "asc" },
+    take: 100,
+  });
+  for (const tx of confirmedCityRides) {
+    if (tx.cityRideBookingId && await confirmCityRidePayment(tx.cityRideBookingId, {
+      receipt: tx.mpesaReceipt || tx.checkoutRequestId,
+      checkoutRequestId: tx.checkoutRequestId,
+    })) summary.recoveredPayments++;
+  }
 
   // 1. Ambiguous STK pushes older than the sweep threshold
   const cutoff = new Date(now.getTime() - cfg.sweepPendingMinutes * 60 * 1000);
@@ -806,7 +824,9 @@ export async function runReconciliationSweep(
         ? await confirmBookingPayment(tx.bookingId, { receipt: statusResult.mpesaReceipt, checkoutRequestId: tx.checkoutRequestId })
         : tx.airportTransferId
           ? await confirmAirportTransferPayment(tx.airportTransferId, { receipt: statusResult.mpesaReceipt, checkoutRequestId: tx.checkoutRequestId })
-          : false;
+          : tx.cityRideBookingId
+            ? await confirmCityRidePayment(tx.cityRideBookingId, { receipt: statusResult.mpesaReceipt, checkoutRequestId: tx.checkoutRequestId })
+            : false;
       if (applied) summary.recoveredPayments++;
     } else {
       await db.mpesaTransaction.update({

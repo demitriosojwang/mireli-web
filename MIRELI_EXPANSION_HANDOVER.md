@@ -4,6 +4,31 @@ Checkpoint 2 adds the automated monthly founder disbursement workflow. The
 earlier City Ride pricing and service catalogue work in checkpoint 1 is kept
 intact below.
 
+## City Ride payment and driver completion wiring (checkpoint 3)
+
+- Passenger payment: `POST /api/city-rides/bookings/[id]` with `{ action: "pay", phone }`
+  starts the existing M-Pesa STK flow; `{ action: "verify" }` polls the provider and
+  confirms the booking. `MpesaTransaction` now has an additive `cityRideBookingId`
+  link (migration `20261231_city_ride_payment_flow`).
+- `confirmCityRidePayment` checks the confirmed transaction id, booking id and
+  amount, then calls `postCityRideCollection` inside the transaction. The shared
+  STK callback (`/api/pay/mpesa/callback`), verify route and nightly reconciliation
+  sweep all call it.
+- Driver flow: `GET /api/v1/driver/city-rides` lists eligible driver's assigned
+  paid City Rides and open paid requests. `POST /api/v1/driver/city-rides/[id]/commands`
+  accepts (`accept`), starts (`start`) and completes (`complete`) a ride. Completion
+  calls `postCityRideCompletion` inside the transaction, posting the driver-fare
+  credit and access-fee revenue journal.
+- Driver wallet materialization/withdrawals are still not linked to City Ride
+  earnings; only the ledger journal and booking state are updated here.
+- Tests: `tests/city-ride-payment-simulation.test.ts` and
+  `tests/city-ride-driver-completion.test.ts` use a marked in-memory simulation
+  (mock Daraja, `SIM...` receipts, no real money). They verify STK start, verify,
+  signed callback, duplicate callback, mismatched amount, failed prompt and
+  driver accept/start/complete with the real ledger posting functions.
+- Not done: migration not applied to a database; no browser run, no live M-Pesa
+  request and no real money movement.
+
 ## Automated monthly founder disbursements (checkpoint 2)
 
 ### Rules and calculation

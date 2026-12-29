@@ -585,6 +585,8 @@ model MpesaTransaction {
   booking           Booking?  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
   airportTransferId String?
   airportTransfer   AirportTransfer? @relation(fields: [airportTransferId], references: [id], onDelete: Restrict)
+  cityRideBookingId String?
+  cityRideBooking   CityRideBooking? @relation(fields: [cityRideBookingId], references: [id], onDelete: Restrict)
   phone             String
   amount            Int
   checkoutRequestId String    @unique
@@ -596,6 +598,7 @@ model MpesaTransaction {
   createdAt         DateTime  @default(now())
   confirmedAt       DateTime?
   @@index([airportTransferId, status])
+  @@index([cityRideBookingId, status])
 }
 
 // ─── Platform configuration & ops state ─────────────────────────────────────
@@ -1038,6 +1041,7 @@ model CityRideBooking {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
   journalEntries   JournalEntry[]
+  mpesaTransactions MpesaTransaction[]
   @@index([status, createdAt])
   @@index([passengerId, createdAt])
   @@index([driverId, status])

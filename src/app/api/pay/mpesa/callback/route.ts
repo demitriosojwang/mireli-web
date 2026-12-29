@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { confirmAirportTransferPayment, confirmBookingPayment } from "@/lib/money";
+import { confirmCityRidePayment } from "@/lib/city-rides/payment";
 import { isPaymentIntentId, RESULT_CODES, verifyCallbackToken } from "@/lib/daraja";
 import { casUpdateMany, MPESA_MACHINE } from "@/lib/state-machines";
 
@@ -96,6 +97,7 @@ export async function POST(req: NextRequest) {
       };
       if (tx.bookingId) await confirmBookingPayment(tx.bookingId, payment);
       else if (tx.airportTransferId) await confirmAirportTransferPayment(tx.airportTransferId, payment);
+      else if (tx.cityRideBookingId) await confirmCityRidePayment(tx.cityRideBookingId, payment);
       await audit({
         actorId: "system",
         actorName: "Daraja Webhook",
