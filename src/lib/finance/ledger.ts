@@ -82,6 +82,7 @@ export type JournalParams = {
   actorRole: "passenger" | "admin" | "system" | "driver" | "compliance" | "finance";
   occurredAt?: Date;
   bookingId?: string | null;
+  cityRideBookingId?: string | null;
   airportTransferId?: string | null;
   tripId?: string | null;
   withdrawalId?: string | null;
@@ -137,6 +138,7 @@ export async function postJournal(tx: Client, params: JournalParams): Promise<Jo
         actorId: params.actorId,
         actorRole: params.actorRole,
         bookingId: params.bookingId ?? null,
+        cityRideBookingId: params.cityRideBookingId ?? null,
         airportTransferId: params.airportTransferId ?? null,
         tripId: params.tripId ?? null,
         withdrawalId: params.withdrawalId ?? null,

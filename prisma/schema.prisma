@@ -713,6 +713,8 @@ model JournalEntry {
   actorId      String
   actorRole    String
   bookingId    String?
+  cityRideBookingId String?
+  cityRideBooking CityRideBooking? @relation(fields: [cityRideBookingId], references: [id], onDelete: SetNull)
   airportTransferId String?
   airportTransfer AirportTransfer? @relation(fields: [airportTransferId], references: [id], onDelete: SetNull)
   tripId       String?
@@ -724,6 +726,7 @@ model JournalEntry {
   @@index([kind, occurredAt])
   @@index([occurredAt])
   @@index([airportTransferId])
+  @@index([cityRideBookingId])
 }
 
 // Debits and credits. The engine refuses to write an unbalanced journal.
@@ -870,6 +873,114 @@ model FounderDistribution {
   failureReason    String?
   createdAt        DateTime    @default(now())
   @@unique([settlementId, ownerName])
+}
+
+// ─── Service catalogue & versioned pricing ───────────────────────────────────
+
+// One row per Mireli service. Public visibility requires approval and enablement.
+model ServiceCatalogueEntry {
+  key            String   @id // sgr | airport | ride | ...
+  name           String
+  description    String
+  rolloutPhase   Int
+  enabled        Boolean  @default(false)
+  approvalStatus String   @default("draft") // draft | approved | disabled
+  regionsJson    String   @default("[]")
+  updatedBy      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @default(now()) @updatedAt
+}
+
+// Immutable, versioned pricing parameters for one service. New prices are new
+// draft rows; approval and activation are separate audited steps.
+model FareRule {
+  id             String    @id @default(cuid())
+  service        String // city_ride, etc.
+  version        Int
+  status         String    @default("draft") // draft | approved | retired
+  active         Boolean   @default(false) // live for new quotes only when approved + active
+  parametersJson String
+  currency       String    @default("KES")
+  effectiveFrom  DateTime?
+  effectiveTo    DateTime?
+  createdBy      String
+  approvedBy     String?
+  approvedAt     DateTime?
+  activatedBy    String?
+  activatedAt    DateTime?
+  note           String?
+  createdAt      DateTime  @default(now())
+  quotes         FareQuote[]
+  cityRideBookings CityRideBooking[]
+  @@unique([service, version])
+  @@index([service, status, active])
+}
+
+// Immutable quote snapshot shown to the passenger before confirmation. The
+// three figures (driver fare, access fee, total) come from one rule version.
+model FareQuote {
+  id                           String   @id @default(cuid())
+  reference                    String   @unique
+  service                      String
+  ruleId                       String
+  rule                         FareRule @relation(fields: [ruleId], references: [id], onDelete: Restrict)
+  ruleVersion                  Int
+  parametersJson               String
+  currency                     String   @default("KES")
+  distanceMeters               Int
+  distanceChargeMinor          Int
+  minimumApplied               Boolean  @default(false)
+  driverFareMinor              Int
+  accessFeeBeforeRoundingMinor Int
+  accessFeeMinor               Int
+  totalMinor                   Int
+  status                       String   @default("quoted") // quoted | confirmed | expired | cancelled
+  validUntil                   DateTime
+  createdAt                    DateTime @default(now())
+  confirmedAt                  DateTime?
+  booking                      CityRideBooking?
+  @@index([status, validUntil])
+}
+
+// City ride booking. The three agreed figures are copied from the confirmed
+// quote so later tariff changes never alter the booking or ledger entries.
+model CityRideBooking {
+  id               String    @id @default(cuid())
+  code             String    @unique
+  quoteId          String    @unique
+  quote            FareQuote @relation(fields: [quoteId], references: [id], onDelete: Restrict)
+  passengerId      String?
+  passengerName    String
+  passengerPhone   String
+  pickupLabel      String
+  pickupLat        Float?
+  pickupLng        Float?
+  dropoffLabel     String
+  dropoffLat       Float?
+  dropoffLng       Float?
+  distanceMeters   Int
+  ruleId           String
+  rule             FareRule @relation(fields: [ruleId], references: [id], onDelete: Restrict)
+  ruleVersion      Int
+  parametersJson   String
+  driverFareMinor  Int
+  accessFeeMinor   Int
+  totalMinor       Int
+  currency         String    @default("KES")
+  status           String    @default("awaiting_payment") // awaiting_payment | confirmed | driver_assigned | in_progress | completed | cancelled
+  paymentStatus    String    @default("unpaid") // unpaid | paid | refunded
+  driverId         String?
+  paymentReference String?
+  idempotencyKey   String?   @unique
+  paidAt           DateTime?
+  completedAt      DateTime?
+  cancelledAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  journalEntries   JournalEntry[]
+  @@index([status, createdAt])
+  @@index([passengerId, createdAt])
+  @@index([driverId, status])
 }
 
 model StaffAccount {
