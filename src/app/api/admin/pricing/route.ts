@@ -31,8 +31,7 @@ export async function GET(req: Request) {
       getActiveCityRideRule(),
       listServiceCatalogue(),
     ]);
-    const pricingRule = activeRule && activeRule.status === "approved" && activeRule.active ? activeRule : null;
-    const tariff = pricingRule ? parseCityRideTariff(pricingRule.parametersJson) : DRAFT_CITY_RIDE_PILOT;
+    const tariff = activeRule ? parseCityRideTariff(activeRule.parametersJson) : DRAFT_CITY_RIDE_PILOT;
     const sevenKm = calculateCityRideFare(tariff, 7_000);
     const sample = summariseCityRideBatch(sevenKm, 100);
     const fareTable = FARE_TABLE_DISTANCES_KM.map((km) => {
@@ -56,7 +55,7 @@ export async function GET(req: Request) {
       pilot: DRAFT_CITY_RIDE_PILOT,
       catalogue,
       preview: {
-        source: pricingRule ? "active_approved" : "draft_pilot_illustration",
+        source: activeRule ? "active_approved" : "draft_pilot_illustration",
         tariff,
         fareTable,
         sample: {

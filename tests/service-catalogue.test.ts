@@ -16,22 +16,26 @@ describe("shared Mireli service catalogue", () => {
     expect(new Set(SERVICE_DEFINITIONS.map((service) => service.rolloutPhase))).toEqual(new Set([1, 2, 3, 4]));
   });
 
-  it("marks only the existing SGR and airport services as implemented", () => {
-    expect(SERVICE_DEFINITIONS.filter((service) => service.implemented).map((service) => service.key)).toEqual(["sgr", "airport"]);
+  it("marks the existing SGR, airport and City Ride pilot services as implemented", () => {
+    expect(SERVICE_DEFINITIONS.filter((service) => service.implemented).map((service) => service.key)).toEqual(["sgr", "airport", "ride"]);
   });
 
   it("never exposes an unapproved, disabled or unbuilt service to the public", () => {
     expect(isServicePubliclyAvailable({ key: "sgr", enabled: true, approvalStatus: "approved" })).toBe(true);
     expect(isServicePubliclyAvailable({ key: "sgr", enabled: false, approvalStatus: "approved" })).toBe(false);
     expect(isServicePubliclyAvailable({ key: "airport", enabled: true, approvalStatus: "draft" })).toBe(false);
-    expect(isServicePubliclyAvailable({ key: "ride", enabled: true, approvalStatus: "approved" })).toBe(false);
+    expect(isServicePubliclyAvailable({ key: "ride", enabled: false, approvalStatus: "approved" })).toBe(false);
+    expect(isServicePubliclyAvailable({ key: "ride", enabled: true, approvalStatus: "draft" })).toBe(false);
+    expect(isServicePubliclyAvailable({ key: "ride", enabled: true, approvalStatus: "approved" })).toBe(true);
+    expect(isServicePubliclyAvailable({ key: "reserve", enabled: true, approvalStatus: "approved" })).toBe(false);
     expect(isServicePubliclyAvailable({ key: "unknown", enabled: true, approvalStatus: "approved" })).toBe(false);
   });
 
-  it("blocks approval of services that are not built yet", () => {
+  it("allows approval for built services and blocks services that are not built yet", () => {
     expect(canApproveService("sgr")).toBe(true);
     expect(canApproveService("airport")).toBe(true);
-    expect(canApproveService("ride")).toBe(false);
+    expect(canApproveService("ride")).toBe(true);
+    expect(canApproveService("reserve")).toBe(false);
     expect(canApproveService("fleet")).toBe(false);
     expect(canApproveService("not-a-service")).toBe(false);
   });

@@ -52,7 +52,6 @@ export async function confirmCityRidePayment(
       paymentReference: payment.receipt,
       occurredAt,
       actorId: "system",
-      actorName: "M-Pesa confirmation",
     });
     return { booking, duplicate: false as const };
   });
@@ -194,6 +193,26 @@ export async function startCityRidePayment(input: {
   return { ok: true, amount: transaction.amount, phone };
 }
 
+/** A concurrent callback/verify won the transaction CAS; finish the ledger if it confirmed. */
+async function finishConfirmedRace(
+  bookingId: string,
+  amountMinor: number,
+  transaction: { checkoutRequestId: string },
+) {
+  const current = await db.mpesaTransaction.findUnique({
+    where: { checkoutRequestId: transaction.checkoutRequestId },
+  });
+  if (current?.status === "confirmed") {
+    const receipt = current.mpesaReceipt || current.checkoutRequestId;
+    await confirmCityRidePayment(bookingId, { receipt, checkoutRequestId: current.checkoutRequestId });
+    return { ok: true as const, receipt, amountMinor, status: "confirmed" };
+  }
+  if (current?.status === "failed") {
+    throw new DriverError(402, "PAYMENT_FAILED", current.resultDesc || "The M-Pesa prompt was not completed.");
+  }
+  return null;
+}
+
 /** Poll Daraja after the passenger acts on the STK prompt. */
 export async function verifyCityRidePayment(input: { bookingId: string; passengerId: string }) {
   const booking = await db.cityRideBooking.findFirst({
@@ -262,7 +281,9 @@ export async function verifyCityRidePayment(input: { bookingId: string; passenge
       },
     );
     if (lost === 0) {
-      return { ok: true, paymentPending: false, message: "Payment was already confirmed." };
+      const settled = await finishConfirmedRace(booking.id, booking.totalMinor, transaction);
+      if (settled) return settled;
+      throw new DriverError(402, "PAYMENT_FAILED", result.resultDesc || "The M-Pesa prompt was not completed.");
     }
     throw new DriverError(402, "PAYMENT_FAILED", result.resultDesc || "The M-Pesa prompt was not completed.");
   }
@@ -280,7 +301,9 @@ export async function verifyCityRidePayment(input: { bookingId: string; passenge
     },
   );
   if (won === 0) {
-    return { ok: true, paymentPending: false, message: "Payment was already confirmed." };
+    const settled = await finishConfirmedRace(booking.id, booking.totalMinor, transaction);
+    if (settled) return settled;
+    throw new DriverError(409, "PAYMENT_PENDING", "Payment result is still being checked. Verify again shortly.");
   }
   await confirmCityRidePayment(booking.id, {
     receipt: result.mpesaReceipt,

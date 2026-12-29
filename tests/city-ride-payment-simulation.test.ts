@@ -211,6 +211,23 @@ describe("City Ride M-Pesa payment — SIMULATION (mock Daraja, no real money)",
     expect(sim().state.booking).toMatchObject({ status: "awaiting_payment", paymentStatus: "unpaid" });
   });
 
+  it("SIMULATION: verify repairs the collection journal when a mock callback wins the confirmation race", async () => {
+    sim().addTransaction({ checkoutRequestId: "ws_CO_SIM_RACE", status: "stk_push_sent" });
+    // While verify is waiting on the provider query, the callback confirms the
+    // same transaction first. Verify loses the CAS and must still post the journal.
+    mocks.queryStkResult.mockImplementation(async () => {
+      const row = sim().state.transactions[0];
+      row.status = "confirmed";
+      row.mpesaReceipt = "SIMRACE001";
+      return { resultCode: "0", resultDesc: "Simulated race success", mpesaReceipt: "SIMRACE001" };
+    });
+    const verified = await verifyCityRidePayment({ bookingId: "crb-sim", passengerId: "passenger-sim" });
+    expect(verified).toMatchObject({ ok: true, receipt: "SIMRACE001", status: "confirmed" });
+    expect(sim().state.booking).toMatchObject({ status: "confirmed", paymentStatus: "paid", paymentReference: "SIMRACE001" });
+    expect(sim().state.journals).toHaveLength(1);
+    expect(sim().state.journals[0].sourceKey).toBe("city_ride:collection:crb-sim");
+  });
+
   it("SIMULATION: a failed mock STK prompt marks the transaction failed and posts no journal", async () => {
     sim().addTransaction({ checkoutRequestId: "ws_CO_SIM_FAIL", status: "stk_push_sent" });
     mocks.queryStkResult.mockResolvedValue({

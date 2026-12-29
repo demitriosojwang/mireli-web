@@ -9,23 +9,43 @@ intact below.
 - Passenger payment: `POST /api/city-rides/bookings/[id]` with `{ action: "pay", phone }`
   starts the existing M-Pesa STK flow; `{ action: "verify" }` polls the provider and
   confirms the booking. `MpesaTransaction` now has an additive `cityRideBookingId`
-  link (migration `20261231_city_ride_payment_flow`).
+  link (migration `20261231_city_ride_payment_flow`). The pay/verify route handler
+  and service functions are exercised only in an in-memory simulation with mock
+  Daraja.
 - `confirmCityRidePayment` checks the confirmed transaction id, booking id and
   amount, then calls `postCityRideCollection` inside the transaction. The shared
   STK callback (`/api/pay/mpesa/callback`), verify route and nightly reconciliation
-  sweep all call it.
-- Driver flow: `GET /api/v1/driver/city-rides` lists eligible driver's assigned
-  paid City Rides and open paid requests. `POST /api/v1/driver/city-rides/[id]/commands`
-  accepts (`accept`), starts (`start`) and completes (`complete`) a ride. Completion
-  calls `postCityRideCompletion` inside the transaction, posting the driver-fare
-  credit and access-fee revenue journal.
+  sweep call it.
+- Driver flow: the catch-all driver route handles `GET /api/v1/driver/city-rides`
+  (lists an eligible driver's assigned paid City Rides and open paid requests) and
+  `POST /api/v1/driver/city-rides/[id]/commands` (`accept`, `start`, `complete`).
+  Completion calls `postCityRideCompletion` inside the transaction. The driver
+  service functions are tested in memory; the HTTP route handler for these two
+  driver paths is not directly tested.
+- `ride` is now marked implemented in the service catalogue code. The migration
+  still seeds it draft/disabled, so public quotes and bookings stay closed until a
+  finance reviewer approves and enables it in **Admin → Pricing → Shared service
+  catalogue** for the controlled pilot. Admin route tests cover approving and
+  enabling `ride`, and refusing an unimplemented service.
+- The public quote/booking path has HTTP route tests with a mocked database and an
+  approved/enabled `ride` entry: quote on an approved active tariff, booking
+  snapshot, idempotent retry, expired quote, double-booking rejection, sign-in
+  requirement and listing. These tests do not use a live database or browser.
 - Driver wallet materialization/withdrawals are still not linked to City Ride
   earnings; only the ledger journal and booking state are updated here.
 - Tests: `tests/city-ride-payment-simulation.test.ts` and
   `tests/city-ride-driver-completion.test.ts` use a marked in-memory simulation
-  (mock Daraja, `SIM...` receipts, no real money). They verify STK start, verify,
-  signed callback, duplicate callback, mismatched amount, failed prompt and
-  driver accept/start/complete with the real ledger posting functions.
+  (mock Daraja, `SIM...` receipts, no real money). They verify STK start, verify
+  (including repair when a callback wins the CAS race), the pay/verify route,
+  signed callback, duplicate callback, mismatched amount, failed prompt, driver
+  listing and accept/start/complete with the real ledger posting functions.
+- Review fixes: bookings now require a signed-in passenger; booking creation locks
+  the rule advisory lock and `FareQuote` row, checks idempotency key ownership and
+  returns the first booking on retries; rule mutations serialize with the same
+  advisory lock; invalid stored tariff data returns `TARIFF_INVALID` instead of
+  `INVALID_DISTANCE`; `actorName` was removed from ledger helper inputs because it
+  was unused. `tests/city-ride-booking.test.ts` covers these quote/booking paths
+  with a mocked database.
 - Not done: migration not applied to a database; no browser run, no live M-Pesa
   request and no real money movement.
 
@@ -103,7 +123,7 @@ paid.
 | --- | --- | --- |
 | Monthly auto-close + retention/50-50 calculation | Implemented, tested | Unit + automation tests |
 | Policy + beneficiary dual-admin governance | Implemented, tested | Policies/beneficiaries stay inactive until approved |
-| Statements (read-only, identical) | Implemented, API/UI shown | UI not viewed in browser |
+| Statements (read-only, identical) | Implemented, API + UI code present | UI not viewed in browser |
 | Day-5 auto settlement scheduler | Code present, flag-gated off | Not run against a live scheduler/DB |
 | M-Pesa payout (approved beneficiary) | Reuses existing withdrawal engine, tested via mocks | Live real payout not run |
 | Business One payout / authorized bank transfer | **Not built** | Bank beneficiary path stays blocked |
@@ -166,7 +186,9 @@ File: `src/lib/city-ride-pricing.ts`
 Files: `src/lib/services/catalogue.ts`, `src/lib/city-rides/service.ts`
 
 - Defines the 14 Mireli services with rollout phases 1-4.
-- Only `sgr` and `airport` are marked implemented and seeded approved/enabled.
+- `sgr`, `airport` and `ride` are marked implemented in code. The migration seeds
+  only `sgr` and `airport` as approved/enabled; `ride` starts draft/disabled until
+  a finance reviewer approves and enables it for the controlled pilot.
 - A service is publicly visible only when it is implemented, approved and
   enabled. Unimplemented services cannot be approved or enabled through the
   admin API.
@@ -187,20 +209,27 @@ Admin actions (finance reviewer only, audit-logged):
 - disable the live version
 - retire a version
 
-Drafts cannot price public quotes. A quote stores an immutable snapshot of the
-rule version and all three figures; a booking copies the same three figures from
-the confirmed quote.
+Drafts cannot price public quotes: quote creation selects only `status: "approved"`
+and `active: true` rules (tested for the no-active-rule case). A quote stores an
+immutable snapshot of the rule version and all three figures; a booking copies the
+same three figures from the confirmed quote. Service-level tests cover quote and
+booking creation with a mocked database; there are no HTTP route tests for those
+paths.
 
-### 4. Passenger quote/booking APIs (closed until the service is built)
+### 4. Passenger quote/booking APIs (controlled pilot; closed until approved and enabled)
 
 - `POST /api/city-rides/quote` — returns driver fare, access fee and total, and
   stores a 15-minute `FareQuote`. Returns `503 SERVICE_UNAVAILABLE` while
   `Mireli Ride` is not implemented/enabled, and `503 TARIFF_UNAVAILABLE` when no
   approved active rule exists. Rate limited.
-- `POST /api/city-rides/bookings` — confirms a quote into a `CityRideBooking`
-  with an idempotency key and the quote's three figures. Rejects expired or
-  already-used quotes and tariff changes. Rate limited.
-- `GET /api/city-rides/bookings` — signed-in passenger's City Ride bookings.
+- `POST /api/city-rides/bookings` — requires a signed-in passenger, confirms a
+  quote into a `CityRideBooking` with an idempotency key and the quote's three
+  figures. Rejects expired or already-used quotes, tariff changes and another
+  passenger's idempotency key. Rate limited. Service and HTTP route tests use a
+  mocked database; the route tests cover quote, booking snapshot, idempotent
+  retry, expiry and double-booking rejection.
+- `GET /api/city-rides/bookings` — signed-in passenger's City Ride bookings,
+  covered by mocked-database route tests.
 
 ### 5. Ledger linkage
 
@@ -214,9 +243,9 @@ File: `src/lib/city-rides/ledger.ts`
   `driver_available` for the driver fare (driver sub-ledger), credit
   `mireli_platform_fees_revenue` for the access fee. Idempotent on
   `city_ride:earnings:<bookingId>`.
-- These functions are unit-tested with a fake transaction. They are **not yet
-  wired to M-Pesa payment confirmation or a driver completion endpoint** for
-  City Ride.
+- These functions are unit-tested with a fake transaction and are now wired in
+  checkpoint 3 to M-Pesa payment confirmation and the driver completion command
+  (tested only with in-memory simulation, not live).
 
 ### 6. Admin pricing console
 
@@ -235,18 +264,18 @@ File: `src/lib/city-rides/ledger.ts`
 
 | Capability | State | Evidence / note |
 | --- | --- | --- |
-| Existing SGR & airport pricing | Unchanged, regression tests pass | 78 existing tests passed |
-| Existing finance ledger | Unchanged + optional City Ride link | `finance-core`, `finance-settlement` pass |
+| Existing SGR & airport pricing | Unchanged at checkpoint 1 | 78 regression tests passed at checkpoint 1; not rerun for this review |
+| Existing finance ledger | Unchanged + optional City Ride link | `finance-core`, `finance-settlement` passed at checkpoint 1 |
 | City Ride pricing engine | Implemented, unit-tested | 31 tests, all Fare Table rows |
-| City Ride tariff versioning + approval | Implemented, route-tested | Draft inactive; approve ≠ live; activate requires approval |
-| Service catalogue (14 services) | Implemented, unit/route-tested | Only SGR & airport approved/enabled |
-| City Ride passenger quote/booking APIs | Code present, route-tested; **closed** | Closed until `ride` is implemented/enabled |
-| City Ride ledger postings | Library implemented, unit-tested | Not wired to payment/driver endpoints yet |
+| City Ride tariff versioning + approval | Implemented; partially route-tested | Route tests cover pricing read, draft create, invalid tariff, draft activation refusal and approve; activate/disable/retire are not route-tested |
+| Service catalogue (14 services) | Implemented; unit-tested + route-tested | `sgr`, `airport`, `ride` marked implemented; migration seeds ride draft/disabled; route tests cover approving/enabling ride and refusing unimplemented fleet |
+| City Ride passenger quote/booking APIs | Implemented; service + HTTP route tested with mocked DB; **closed by default** | `ride` implemented in code but draft/disabled until approved and enabled; route tests cover quote, snapshot, idempotency, expiry, double-booking |
+| City Ride ledger postings | Library implemented; wired in checkpoint 3 | Unit-tested + in-memory simulation; not live |
 | City Ride passenger UI | **Not built** | No passenger-facing city-ride screen yet |
-| City Ride driver dispatch/completion | **Not built** | — |
+| City Ride driver dispatch/completion | Service functions + catch-all route handler present | In-memory tests for accept/start/complete and listing; HTTP route not directly tested; no live run |
 | Reserve, Hire, Shuttle, Executive, Events, Tours, Business, Partners, Intercity, Delivery, Fleet | **Not built** | Seeded disabled/draft in catalogue |
 | Safaricom Business One C2B/B2C adapter | **Not built** | Existing Daraja STK/B2C code untouched |
-| Founder distribution reconciliation/approval workflow | Existing finance scaffolding only; not reworked for new services | — |
+| Founder distribution reconciliation/approval workflow | Implemented separately in checkpoint 2 | Policy, automation and statement tests; migration not applied |
 | Android Driver app changes | None in this checkpoint | — |
 
 ## Verification performed
@@ -264,6 +293,22 @@ In `msafiri-web`:
   (`airport-pricing`, `charter-at-location`, `booking-create-route`,
   `finance-core`, `finance-settlement`, `admin-routes`).
 
+Review verification (current):
+
+- `npx tsc --noEmit` — exit 0.
+- `npx eslint` on changed files — exit 0.
+- Tests: 10 files, 82 tests passed (`city-ride-quote-booking-routes` 6,
+  `city-ride-booking` 10, `city-ride-payment-simulation` 6,
+  `city-ride-driver-completion` 5, `city-ride-ledger` 4,
+  `city-ride-admin-routes` 10, `city-ride-pricing` 31,
+  `service-catalogue` 5, `mpesa-stk-callback` 2, `money-reconciliation` 3).
+- These tests use mocked DB and in-memory simulation. No live database, browser
+  or provider call was used. Driver city-ride GET/commands HTTP routes are still
+  not directly tested; their service functions are tested.
+
+Checkpoint 1 verification above (47 tests in 4 files; 78 regression tests in 6
+files) was reported then; those suites were not all rerun for this review.
+
 Not done: migration was **not** applied to any database; no browser run, no
 build run, no real M-Pesa/Business One call, no production deploy.
 
@@ -275,7 +320,8 @@ build run, no real M-Pesa/Business One call, no production deploy.
 3. Apply with `npm run db:deploy`. The migration is additive and seeds the
    catalogue plus one inactive draft City Ride rule.
 4. Deploy the web build; the new admin **Pricing** tab is available to finance
-   reviewers. Public city-ride quotes remain closed by design.
+   reviewers. Public city-ride quotes remain closed until a finance reviewer
+   approves and enables the `ride` service for the pilot.
 5. **Rollback:** redeploy the previous build. The new tables are additive and can
    remain; all City Ride rules are inactive by default. To stop a live rule set
    it inactive from **Admin → Pricing → Disable**.
@@ -315,9 +361,10 @@ movement remains disabled by the existing flags (`MPESA_LIVE_PAYOUTS_ENABLED`,
 2. Build the passenger City Ride UI (pickup/drop-off, map route/ETA, quote
    breakdown showing driver fare + access fee + total before confirmation) and
    keep it behind the catalogue gate.
-3. Complete City Ride payment (link existing STK/callback to
-   `postCityRideCollection`), driver dispatch/assignment and completion evidence
-   (`postCityRideCompletion`), plus driver wallet integration.
+3. Apply the migration to staging and run the approve/enable `ride` flow plus
+   quote, booking, payment and driver completion against a real database. Add
+   dispatch/assignment, cancellation evidence and driver wallet integration before
+   widening the pilot.
 4. Add M-Pesa Business One adapter and real reconciliation/outbox work only
    after approved credential names and official API contracts are verified.
 5. Build the remaining services incrementally on the shared catalogue and

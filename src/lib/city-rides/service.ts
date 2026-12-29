@@ -34,6 +34,13 @@ export const CITY_RIDE_RULE_SERVICE = "city_ride";
 export const CITY_RIDE_CATALOGUE_KEY = "ride";
 export const CITY_RIDE_QUOTE_VALID_MS = 15 * 60_000;
 
+/** Serialize City Ride rule writes and keep quote/booking snapshots consistent with activation. */
+async function lockCityRideRules(tx: Prisma.TransactionClient, shared = false) {
+  const key = `city_ride_rules:${CITY_RIDE_RULE_SERVICE}`;
+  if (shared) await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${key}))`;
+  else await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+}
+
 type Actor = { id: string; name: string };
 
 export type FareRuleView = {
@@ -173,6 +180,7 @@ export async function createCityRideDraftRule(input: {
   const tariff = validateCityRideTariff(input.parameters);
   const note = typeof input.note === "string" && input.note.trim() ? text(input.note, "Note", 1, 500) : null;
   const created = await db.$transaction(async (tx) => {
+    await lockCityRideRules(tx);
     const latest = await tx.fareRule.findFirst({
       where: { service: CITY_RIDE_RULE_SERVICE },
       orderBy: { version: "desc" },
@@ -206,6 +214,7 @@ export async function createCityRideDraftRule(input: {
 
 export async function approveCityRideRule(ruleId: string, actor: Actor): Promise<FareRuleView> {
   const updated = await db.$transaction(async (tx) => {
+    await lockCityRideRules(tx);
     const rule = await tx.fareRule.findUnique({ where: { id: ruleId } });
     if (!rule || rule.service !== CITY_RIDE_RULE_SERVICE) {
       throw new DriverError(404, "RULE_NOT_FOUND", "Fare rule not found.");
@@ -232,6 +241,7 @@ export async function approveCityRideRule(ruleId: string, actor: Actor): Promise
 
 export async function activateCityRideRule(ruleId: string, actor: Actor): Promise<FareRuleView> {
   const updated = await db.$transaction(async (tx) => {
+    await lockCityRideRules(tx);
     const rule = await tx.fareRule.findUnique({ where: { id: ruleId } });
     if (!rule || rule.service !== CITY_RIDE_RULE_SERVICE) {
       throw new DriverError(404, "RULE_NOT_FOUND", "Fare rule not found.");
@@ -262,6 +272,7 @@ export async function activateCityRideRule(ruleId: string, actor: Actor): Promis
 
 export async function disableCityRideRule(ruleId: string, actor: Actor): Promise<FareRuleView> {
   const updated = await db.$transaction(async (tx) => {
+    await lockCityRideRules(tx);
     const rule = await tx.fareRule.findUnique({ where: { id: ruleId } });
     if (!rule || rule.service !== CITY_RIDE_RULE_SERVICE) {
       throw new DriverError(404, "RULE_NOT_FOUND", "Fare rule not found.");
@@ -283,6 +294,7 @@ export async function disableCityRideRule(ruleId: string, actor: Actor): Promise
 
 export async function retireCityRideRule(ruleId: string, actor: Actor): Promise<FareRuleView> {
   const updated = await db.$transaction(async (tx) => {
+    await lockCityRideRules(tx);
     const rule = await tx.fareRule.findUnique({ where: { id: ruleId } });
     if (!rule || rule.service !== CITY_RIDE_RULE_SERVICE) {
       throw new DriverError(404, "RULE_NOT_FOUND", "Fare rule not found.");
@@ -393,6 +405,13 @@ export async function setServiceCatalogueState(input: {
   };
 }
 
+function idempotentBooking(existing: CityRideBookingRow, passengerId: string) {
+  if (existing.passengerId !== passengerId) {
+    throw new DriverError(409, "IDEMPOTENCY_CONFLICT", "This idempotency key was used for another booking.");
+  }
+  return serializeBooking(existing);
+}
+
 // ─── Public quoting and booking ──────────────────────────────────────────────
 
 export async function createCityRideQuote(input: {
@@ -423,37 +442,50 @@ export async function createCityRideQuote(input: {
     throw new DriverError(400, "INVALID_DISTANCE", error instanceof Error ? error.message : "Distance is invalid.");
   }
 
-  const rule = await getActiveCityRideRule();
-  if (!rule) {
-    throw new DriverError(503, "TARIFF_UNAVAILABLE", "No approved City Ride tariff is active.");
-  }
-  let fare: CityRideFareQuote;
-  try {
-    fare = calculateCityRideFare(parseCityRideTariff(rule.parametersJson), distanceMeters);
-  } catch (error) {
-    throw new DriverError(400, "INVALID_DISTANCE", error instanceof Error ? error.message : "Distance is invalid.");
-  }
   const now = input.now ?? new Date();
-  const saved = await db.fareQuote.create({
-    data: {
-      reference: `CRQ-${randomBytes(5).toString("hex").toUpperCase()}`,
-      service: CITY_RIDE_RULE_SERVICE,
-      ruleId: rule.id,
-      ruleVersion: rule.version,
-      parametersJson: rule.parametersJson,
-      currency: fare.currency,
-      distanceMeters,
-      distanceChargeMinor: fare.distanceChargeMinor,
-      minimumApplied: fare.minimumApplied,
-      driverFareMinor: fare.driverFareMinor,
-      accessFeeBeforeRoundingMinor: fare.accessFeeBeforeRoundingMinor,
-      accessFeeMinor: fare.accessFeeMinor,
-      totalMinor: fare.totalMinor,
-      status: "quoted",
-      validUntil: new Date(now.getTime() + CITY_RIDE_QUOTE_VALID_MS),
-    },
+  const saved = await db.$transaction(async (tx) => {
+    await lockCityRideRules(tx, true);
+    const rule = await tx.fareRule.findFirst({
+      where: { service: CITY_RIDE_RULE_SERVICE, status: "approved", active: true },
+      orderBy: { version: "desc" },
+    });
+    if (!rule) {
+      throw new DriverError(503, "TARIFF_UNAVAILABLE", "No approved City Ride tariff is active.");
+    }
+    let tariff: CityRideTariff;
+    try {
+      tariff = parseCityRideTariff(rule.parametersJson);
+    } catch {
+      throw new DriverError(503, "TARIFF_INVALID", "The active City Ride tariff is invalid. Contact support.");
+    }
+    let quotedFare: CityRideFareQuote;
+    try {
+      quotedFare = calculateCityRideFare(tariff, distanceMeters);
+    } catch (error) {
+      throw new DriverError(400, "INVALID_DISTANCE", error instanceof Error ? error.message : "Distance is invalid.");
+    }
+    const quote = await tx.fareQuote.create({
+      data: {
+        reference: `CRQ-${randomBytes(5).toString("hex").toUpperCase()}`,
+        service: CITY_RIDE_RULE_SERVICE,
+        ruleId: rule.id,
+        ruleVersion: rule.version,
+        parametersJson: rule.parametersJson,
+        currency: quotedFare.currency,
+        distanceMeters,
+        distanceChargeMinor: quotedFare.distanceChargeMinor,
+        minimumApplied: quotedFare.minimumApplied,
+        driverFareMinor: quotedFare.driverFareMinor,
+        accessFeeBeforeRoundingMinor: quotedFare.accessFeeBeforeRoundingMinor,
+        accessFeeMinor: quotedFare.accessFeeMinor,
+        totalMinor: quotedFare.totalMinor,
+        status: "quoted",
+        validUntil: new Date(now.getTime() + CITY_RIDE_QUOTE_VALID_MS),
+      },
+    });
+    return { quote, breakdown: quotedFare };
   });
-  return { ...serializeQuote(saved), breakdown: fare };
+  return { ...serializeQuote(saved.quote), breakdown: saved.breakdown };
 }
 
 export async function createCityRideBooking(input: {
@@ -467,9 +499,13 @@ export async function createCityRideBooking(input: {
   dropoffLat?: unknown;
   dropoffLng?: unknown;
   idempotencyKey?: unknown;
-  passengerId?: string | null;
+  passengerId: string;
   now?: Date;
 }) {
+  if (typeof input.passengerId !== "string" || input.passengerId.length < 1) {
+    throw new DriverError(401, "UNAUTHENTICATED", "Sign in to book a City Ride.");
+  }
+  const passengerId = input.passengerId;
   if (typeof input.quoteId !== "string" || input.quoteId.length < 8 || input.quoteId.length > 80) {
     throw new DriverError(400, "INVALID_QUOTE", "A valid quote is required.");
   }
@@ -499,64 +535,79 @@ export async function createCityRideBooking(input: {
   }
   if (idempotencyKey) {
     const existing = await db.cityRideBooking.findUnique({ where: { idempotencyKey } });
-    if (existing) return serializeBooking(existing);
+    if (existing) return idempotentBooking(existing, passengerId);
   }
   const now = input.now ?? new Date();
 
-  const created = await db.$transaction(async (tx) => {
-    const quote = await tx.fareQuote.findUnique({ where: { id: input.quoteId as string } });
-    if (!quote || quote.service !== CITY_RIDE_RULE_SERVICE) {
-      throw new DriverError(404, "QUOTE_NOT_FOUND", "Quote not found.");
-    }
-    if (quote.status !== "quoted") {
-      throw new DriverError(409, "QUOTE_ALREADY_USED", "This quote has already been used or is no longer valid.");
-    }
-    if (quote.validUntil <= now) {
-      throw new DriverError(409, "QUOTE_EXPIRED", "This quote has expired. Request a new quote.");
-    }
-    const entry = await tx.serviceCatalogueEntry.findUnique({ where: { key: CITY_RIDE_CATALOGUE_KEY } });
-    if (!entry || !isServicePubliclyAvailable(entry)) {
-      throw new DriverError(503, "SERVICE_UNAVAILABLE", "Mireli Ride is not open for public bookings yet.");
-    }
-    const rule = await tx.fareRule.findUnique({ where: { id: quote.ruleId } });
-    if (!rule || rule.service !== CITY_RIDE_RULE_SERVICE || rule.status !== "approved" || !rule.active ||
-        rule.version !== quote.ruleVersion || rule.parametersJson !== quote.parametersJson) {
-      throw new DriverError(409, "TARIFF_CHANGED", "The active tariff changed. Request a new quote.");
-    }
-    const claimed = await tx.fareQuote.updateMany({
-      where: { id: quote.id, status: "quoted", validUntil: { gt: now } },
-      data: { status: "confirmed", confirmedAt: now },
+  let created: ReturnType<typeof serializeBooking>;
+  try {
+    created = await db.$transaction(async (tx) => {
+      await lockCityRideRules(tx, true);
+      if (idempotencyKey) {
+        const existing = await tx.cityRideBooking.findUnique({ where: { idempotencyKey } });
+        if (existing) return idempotentBooking(existing, passengerId);
+      }
+      await tx.$queryRaw`SELECT "id" FROM "FareQuote" WHERE "id" = ${input.quoteId as string} FOR UPDATE`;
+      const quote = await tx.fareQuote.findUnique({ where: { id: input.quoteId as string } });
+      if (!quote || quote.service !== CITY_RIDE_RULE_SERVICE) {
+        throw new DriverError(404, "QUOTE_NOT_FOUND", "Quote not found.");
+      }
+      if (quote.status !== "quoted") {
+        throw new DriverError(409, "QUOTE_ALREADY_USED", "This quote has already been used or is no longer valid.");
+      }
+      if (quote.validUntil <= now) {
+        throw new DriverError(409, "QUOTE_EXPIRED", "This quote has expired. Request a new quote.");
+      }
+      const entry = await tx.serviceCatalogueEntry.findUnique({ where: { key: CITY_RIDE_CATALOGUE_KEY } });
+      if (!entry || !isServicePubliclyAvailable(entry)) {
+        throw new DriverError(503, "SERVICE_UNAVAILABLE", "Mireli Ride is not open for public bookings yet.");
+      }
+      const rule = await tx.fareRule.findUnique({ where: { id: quote.ruleId } });
+      if (!rule || rule.service !== CITY_RIDE_RULE_SERVICE || rule.status !== "approved" || !rule.active ||
+          rule.version !== quote.ruleVersion || rule.parametersJson !== quote.parametersJson) {
+        throw new DriverError(409, "TARIFF_CHANGED", "The active tariff changed. Request a new quote.");
+      }
+      const claimed = await tx.fareQuote.updateMany({
+        where: { id: quote.id, status: "quoted", validUntil: { gt: now } },
+        data: { status: "confirmed", confirmedAt: now },
+      });
+      if (claimed.count !== 1) {
+        throw new DriverError(409, "QUOTE_ALREADY_USED", "This quote has already been used or is no longer valid.");
+      }
+      return serializeBooking(await tx.cityRideBooking.create({
+        data: {
+          code: `CR-${randomBytes(4).toString("hex").toUpperCase()}`,
+          quoteId: quote.id,
+          passengerId,
+          passengerName,
+          passengerPhone: phone,
+          pickupLabel,
+          pickupLat,
+          pickupLng,
+          dropoffLabel,
+          dropoffLat,
+          dropoffLng,
+          distanceMeters: quote.distanceMeters,
+          ruleId: quote.ruleId,
+          ruleVersion: quote.ruleVersion,
+          parametersJson: quote.parametersJson,
+          driverFareMinor: quote.driverFareMinor,
+          accessFeeMinor: quote.accessFeeMinor,
+          totalMinor: quote.totalMinor,
+          currency: quote.currency,
+          idempotencyKey,
+        },
+      }));
     });
-    if (claimed.count !== 1) {
-      throw new DriverError(409, "QUOTE_ALREADY_USED", "This quote has already been used or is no longer valid.");
+  } catch (error) {
+    if (idempotencyKey && error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      const existing = await db.cityRideBooking.findUnique({ where: { idempotencyKey } });
+      if (existing) return idempotentBooking(existing, passengerId);
     }
-    return tx.cityRideBooking.create({
-      data: {
-        code: `CR-${randomBytes(4).toString("hex").toUpperCase()}`,
-        quoteId: quote.id,
-        passengerId: input.passengerId ?? null,
-        passengerName,
-        passengerPhone: phone,
-        pickupLabel,
-        pickupLat,
-        pickupLng,
-        dropoffLabel,
-        dropoffLat,
-        dropoffLng,
-        distanceMeters: quote.distanceMeters,
-        ruleId: quote.ruleId,
-        ruleVersion: quote.ruleVersion,
-        parametersJson: quote.parametersJson,
-        driverFareMinor: quote.driverFareMinor,
-        accessFeeMinor: quote.accessFeeMinor,
-        totalMinor: quote.totalMinor,
-        currency: quote.currency,
-        idempotencyKey,
-      },
-    });
-  });
+    throw error;
+  }
   await audit({
-    actorId: input.passengerId ?? "guest",
+    actorId: passengerId,
     actorName: passengerName,
     actorRole: "passenger",
     action: "city_ride.booking.create",
@@ -570,7 +621,7 @@ export async function createCityRideBooking(input: {
       totalMinor: created.totalMinor,
     },
   });
-  return serializeBooking(created);
+  return created;
 }
 
 export async function listPassengerCityRideBookings(passengerId: string) {

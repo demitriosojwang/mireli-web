@@ -30,10 +30,13 @@ export async function GET() {
 /** Confirm a quote into a City Ride booking, keeping the quoted three figures. */
 export async function POST(req: Request) {
   try {
+    const session = await getPassengerSession();
+    if (!session) {
+      return Response.json({ error: "Sign in to book a City Ride.", code: "UNAUTHENTICATED" }, { status: 401, headers: { "Cache-Control": "no-store" } });
+    }
     if (!await enforceCityRideRateLimit(req, "booking", 15)) {
       return Response.json({ error: "Too many booking attempts. Try again in a minute.", code: "RATE_LIMITED" }, { status: 429, headers: { "Cache-Control": "no-store" } });
     }
-    const session = await getPassengerSession();
     let body: Record<string, unknown>;
     try {
       const parsed = JSON.parse((await readBoundedBody(req, 16_384)).toString("utf8"));
@@ -42,7 +45,7 @@ export async function POST(req: Request) {
     } catch {
       throw new DriverError(400, "INVALID_JSON", "Invalid request body.");
     }
-    const booking = await createCityRideBooking({ ...body, passengerId: session?.id ?? null } as Parameters<typeof createCityRideBooking>[0]);
+    const booking = await createCityRideBooking({ ...body, passengerId: session.id } as Parameters<typeof createCityRideBooking>[0]);
     return Response.json({ booking }, { status: 201, headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);

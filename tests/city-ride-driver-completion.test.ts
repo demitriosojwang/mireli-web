@@ -30,7 +30,7 @@ vi.mock("@/lib/driver/eligibility", () => ({
   }),
 }));
 
-import { driverCityRideCommand } from "@/lib/city-rides/driver";
+import { driverCityRideBookings, driverCityRideCommand } from "@/lib/city-rides/driver";
 
 const sim = () => mocks.sim;
 
@@ -103,6 +103,22 @@ describe("City Ride driver completion — SIMULATION (in-memory transaction)", (
     await expect(driverCityRideCommand("driver-sim", "crb-sim", { action: "complete" }))
       .rejects.toMatchObject({ code: "BOOKING_NOT_PAID" });
     expect(sim().state.journals).toHaveLength(0);
+  });
+
+  it("lists open paid requests without contact details and assigned rides with contact details", async () => {
+    const open = await driverCityRideBookings("driver-sim");
+    expect(open.eligible).toBe(true);
+    expect(open.assigned).toHaveLength(0);
+    expect(open.requests).toHaveLength(1);
+    expect(open.requests[0].passengerPhone).toBeNull();
+
+    sim().reset({
+      booking: { driverId: "driver-sim", status: "driver_assigned", paymentStatus: "paid", paymentReference: "SIMPAID001" },
+    });
+    const assigned = await driverCityRideBookings("driver-sim");
+    expect(assigned.assigned).toHaveLength(1);
+    expect(assigned.assigned[0].passengerPhone).toBe("254712345678");
+    expect(assigned.requests).toHaveLength(0);
   });
 
   it("refuses a driver who is not compliance-eligible from accepting a ride", async () => {

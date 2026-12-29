@@ -104,7 +104,6 @@ export async function driverCityRideCommand(driverId: string, bookingId: string,
         booking,
         driverId,
         actorId: driverId,
-        actorName: "Driver",
       });
     });
     status = "completed";

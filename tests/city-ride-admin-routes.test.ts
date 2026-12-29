@@ -4,6 +4,7 @@ import { DriverError } from "@/lib/driver/errors";
 
 const mocks = vi.hoisted(() => {
   const transaction = vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work({
+    $queryRaw: vi.fn(async () => []),
     fareRule: {
       findFirst: mocks.fareRuleFindFirst,
       findUnique: mocks.fareRuleFindUnique,
@@ -164,11 +165,61 @@ describe("admin City Ride pricing API", () => {
 });
 
 describe("admin service catalogue API", () => {
+  const rideEntry = {
+    key: "ride",
+    name: "Mireli Ride",
+    description: "Immediate point-to-point city rides priced per kilometre with a minimum fare.",
+    rolloutPhase: 2,
+    enabled: false,
+    approvalStatus: "draft",
+    regionsJson: "[]",
+    updatedBy: null,
+  };
+
   it("refuses to approve or enable an unimplemented service", async () => {
-    mocks.catalogueFindUnique.mockResolvedValue({ key: "ride", approvalStatus: "draft", enabled: false });
-    const response = await postService(req({ key: "ride", action: "approve" }));
+    mocks.catalogueFindUnique.mockResolvedValue({ ...rideEntry, key: "fleet" });
+    const response = await postService(req({ key: "fleet", action: "approve" }));
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ code: "SERVICE_NOT_IMPLEMENTED" });
     expect(mocks.catalogueUpdate).not.toHaveBeenCalled();
+  });
+
+  it("approves City Ride from draft without enabling it for the pilot", async () => {
+    mocks.catalogueFindUnique.mockResolvedValue(rideEntry);
+    mocks.catalogueUpdate.mockResolvedValue({ ...rideEntry, approvalStatus: "approved", updatedBy: reviewer.name });
+    const response = await postService(req({ key: "ride", action: "approve" }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      service: { key: "ride", implemented: true, approvalStatus: "approved", enabled: false },
+    });
+    expect(mocks.catalogueUpdate).toHaveBeenCalledWith({
+      where: { key: "ride" },
+      data: { approvalStatus: "approved", updatedBy: reviewer.identifier },
+    });
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "catalogue.service.approve", entityId: "ride" }));
+  });
+
+  it("requires approval before enabling City Ride", async () => {
+    mocks.catalogueFindUnique.mockResolvedValue(rideEntry);
+    const response = await postService(req({ key: "ride", action: "enable" }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "SERVICE_NOT_APPROVED" });
+    expect(mocks.catalogueUpdate).not.toHaveBeenCalled();
+  });
+
+  it("enables an approved City Ride service for a controlled pilot and audits it", async () => {
+    const approved = { ...rideEntry, approvalStatus: "approved" };
+    mocks.catalogueFindUnique.mockResolvedValue(approved);
+    mocks.catalogueUpdate.mockResolvedValue({ ...approved, enabled: true, updatedBy: reviewer.name });
+    const response = await postService(req({ key: "ride", action: "enable" }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      service: { key: "ride", implemented: true, approvalStatus: "approved", enabled: true },
+    });
+    expect(mocks.catalogueUpdate).toHaveBeenCalledWith({
+      where: { key: "ride" },
+      data: { enabled: true, updatedBy: reviewer.identifier },
+    });
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "catalogue.service.enable", entityId: "ride" }));
   });
 });

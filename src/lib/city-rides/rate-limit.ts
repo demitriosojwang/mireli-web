@@ -16,7 +16,7 @@ export async function enforceCityRideRateLimit(request: Request, scope: string, 
     });
     return row.count <= max;
   } catch {
-    // If the limiter store is unavailable, do not silently drop the request.
+    // Fail closed when the limiter store is unavailable, so limits cannot be bypassed.
     return false;
   }
 }

@@ -30,14 +30,14 @@ export type ServiceDefinition = {
   name: string;
   description: string;
   rolloutPhase: 1 | 2 | 3 | 4;
-  /** True only when the full passenger/driver/admin lifecycle exists. */
+  /** True when the service has a working quote, booking, payment and fulfilment path. */
   implemented: boolean;
 };
 
 export const SERVICE_DEFINITIONS: readonly ServiceDefinition[] = [
   { key: "sgr", name: "Mireli SGR", description: "Existing train-anchored SGR transfers and shared stage rides.", rolloutPhase: 1, implemented: true },
   { key: "airport", name: "Mireli Airport", description: "Existing private airport transfers and airport shuttle slots.", rolloutPhase: 1, implemented: true },
-  { key: "ride", name: "Mireli Ride", description: "Immediate point-to-point city rides priced per kilometre with a minimum fare.", rolloutPhase: 2, implemented: false },
+  { key: "ride", name: "Mireli Ride", description: "Immediate point-to-point city rides priced per kilometre with a minimum fare.", rolloutPhase: 2, implemented: true },
   { key: "reserve", name: "Mireli Reserve", description: "Scheduled private rides, advance reservations, guest and return bookings.", rolloutPhase: 2, implemented: false },
   { key: "hire", name: "Mireli Hire", description: "Hourly and full-day chauffeured vehicles with included hours, kilometres and excess charges.", rolloutPhase: 2, implemented: false },
   { key: "shuttle", name: "Mireli Shuttle", description: "Scheduled shared vehicle routes sold per seat with stops, capacity and occupancy.", rolloutPhase: 3, implemented: false },

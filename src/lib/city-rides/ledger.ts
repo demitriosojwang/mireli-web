@@ -43,7 +43,6 @@ export async function postCityRideCollection(
     paymentReference: string;
     occurredAt?: Date;
     actorId?: string;
-    actorName?: string;
   },
 ): Promise<JournalRef> {
   const { booking } = params;
@@ -91,7 +90,6 @@ export async function postCityRideCompletion(
     driverId: string;
     occurredAt?: Date;
     actorId?: string;
-    actorName?: string;
   },
 ): Promise<JournalRef> {
   const { booking } = params;
