@@ -17,9 +17,11 @@ import { audit } from "@/lib/audit";
 import { DriverError, text } from "@/lib/driver/errors";
 import { previousNairobiPeriod } from "./money";
 import {
+  APPROVAL_DAY,
   DEFAULT_DISBURSEMENT_DAY,
   FOUNDER_DEFINITIONS,
   FOUNDER_KEYS,
+  RECONCILIATION_LAST_DAY,
   computeFounderAllocation,
   founderName,
   isFounderKey,
@@ -36,6 +38,7 @@ import {
   payDistribution,
   settlementFigures,
 } from "./settlement";
+import { bankPayoutReadiness, resolveBankPayoutConfig } from "./bank-payout";
 import { maskAccount, maskPhone } from "./shared";
 
 type Actor = { id: string; name: string; identifier?: string };
@@ -428,7 +431,8 @@ export function buildFounderStatement(settlement: StatementSettlementRow) {
   const distributions = [...settlement.distributions];
   const statuses = distributions.map((distribution) => distribution.status);
   let payoutStatus: string;
-  if (settlement.distributableMinor <= 0 || distributions.length === 0) payoutStatus = "no_distributable_profit";
+  if (settlement.distributableMinor <= 0) payoutStatus = "no_distributable_profit";
+  else if (distributions.length === 0) payoutStatus = settlement.status === "closed" ? "waiting_for_approval" : "in_progress";
   else if (statuses.every((status) => status === "paid")) payoutStatus = "paid";
   else if (statuses.some((status) => status === "failed")) payoutStatus = "retry_or_reconcile";
   else if (statuses.some((status) => ["submitted", "processing", "unknown", "review_required"].includes(status))) payoutStatus = "in_progress";
@@ -573,7 +577,7 @@ export type PlanInput = {
   } | null;
   beneficiaries: Record<string, { status: string; method: string } | undefined>;
   companyCashMinor: number;
-  env: { autoEnabled: boolean; livePayoutsEnabled: boolean; payoutsPaused: boolean };
+  env: { autoEnabled: boolean; livePayoutsEnabled: boolean; payoutsPaused: boolean; bankPayoutsEnabled?: boolean };
 };
 
 export type PlannedAction = {
@@ -620,7 +624,7 @@ export function planFounderDisbursement(input: PlanInput): DisbursementPlan {
       };
     });
 
-  if (settlement.eligibleProfitMinor <= 0 || settlement.distributableMinor <= 0 || settlement.distributions.length === 0) {
+  if (settlement.eligibleProfitMinor <= 0 || settlement.distributableMinor <= 0) {
     return block(
       "no_distributable_profit",
       "NO_DISTRIBUTABLE_PROFIT",
@@ -739,7 +743,10 @@ export function planFounderDisbursement(input: PlanInput): DisbursementPlan {
       return { ...base, action: "blocked", reason: "BENEFICIARY_NOT_APPROVED" };
     }
     if (beneficiary.method === "bank") {
-      return { ...base, action: "blocked", reason: "BANK_TRANSFER_NOT_CONFIGURED" };
+      if (!input.env.bankPayoutsEnabled) {
+        return { ...base, action: "blocked", reason: "BANK_TRANSFER_NOT_CONFIGURED" };
+      }
+      return { ...base, action: retry ? "retry" : "pay", reason: retry ? "RETRY_AFTER_FAILURE" : "APPROVED_AND_DUE" };
     }
     if (beneficiary.method !== "mpesa") {
       return { ...base, action: "blocked", reason: "BENEFICIARY_NOT_APPROVED" };
@@ -829,6 +836,20 @@ export async function runMonthlyFounderSettlement(options: { now?: Date; actor?:
 
   let autoClosed = false;
   let existing = await db.settlement.findUnique({ where: { period }, include: STATEMENT_INCLUDE });
+  if (!existing && phase.phase === "reconciliation") {
+    const explanation = `The reconciliation window is open on days 1–${RECONCILIATION_LAST_DAY}. The previous month closes on day ${APPROVAL_DAY} after reconciliation ends.`;
+    const plan: DisbursementPlan = {
+      phase, status: "waiting", reason: "RECONCILIATION_WINDOW_OPEN", explanation,
+      actions: FOUNDER_KEYS.map((key) => ({
+        distributionId: null, founderKey: key, founderName: founderName(key), amountMinor: 0,
+        action: "hold", reason: "RECONCILIATION_WINDOW_OPEN",
+      })),
+    };
+    return {
+      period, phase, status: "waiting", reason: "RECONCILIATION_WINDOW_OPEN", explanation,
+      autoClosed: false, plan, results: [], statement: null,
+    };
+  }
   if (!existing) {
     try {
       const closed = await closeSettlement({ period, autoClosed: true }, actor, { now });
@@ -906,6 +927,7 @@ export async function runMonthlyFounderSettlement(options: { now?: Date; actor?:
       autoEnabled: process.env.MIRELI_FOUNDER_AUTO_DISBURSEMENTS_ENABLED === "true",
       livePayoutsEnabled: process.env.MPESA_LIVE_PAYOUTS_ENABLED === "true",
       payoutsPaused: platform?.payoutsPaused === true,
+      bankPayoutsEnabled: bankPayoutReadiness(resolveBankPayoutConfig()).ready,
     },
   });
 

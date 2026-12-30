@@ -15,6 +15,7 @@ import {
   runMonthlyFounderSettlement,
   upsertFounderBeneficiary,
 } from "@/lib/finance/founders";
+import { bankPayoutReadiness, resolveBankPayoutConfig } from "@/lib/finance/bank-payout";
 import {
   DEFAULT_DISBURSEMENT_DAY,
   DEFAULT_RETENTION_BPS,
@@ -46,6 +47,7 @@ export async function GET(req: Request) {
         automationSchedulerEnabled: process.env.MIRELI_FOUNDER_SETTLEMENT_AUTOMATION === "true",
         autoDisbursementsEnabled: process.env.MIRELI_FOUNDER_AUTO_DISBURSEMENTS_ENABLED === "true",
         livePayoutsEnabled: process.env.MPESA_LIVE_PAYOUTS_ENABLED === "true",
+        bankPayoutsEnabled: bankPayoutReadiness(resolveBankPayoutConfig()).ready,
       },
     });
   } catch (error) {

@@ -23,6 +23,13 @@ import { assertMinor, formatMinor } from "./money";
 import { adjustWallet } from "./wallet";
 import { postJournal } from "./ledger";
 import { maskPhone } from "./shared";
+import {
+  bankDestinationLabel,
+  bankPayoutReadiness,
+  resolveBankPayoutConfig,
+  submitBankPayout,
+  validateBankBeneficiary,
+} from "./bank-payout";
 
 type Client = Prisma.TransactionClient;
 const ACTIVE_ATTEMPT_STATES = ["submitted", "processing", "unknown"] as const;
@@ -255,6 +262,128 @@ export async function requestWithdrawal(driverId: string, body: Record<string, u
   }
   const current = await db.withdrawal.findUniqueOrThrow({ where: { id: withdrawalId } });
   return { duplicate: false, withdrawal: await withdrawalDto(current) };
+}
+
+/** Submit a reserved founder bank withdrawal through the approved bank adapter. */
+export async function submitBankWithdrawal(withdrawalId: string): Promise<boolean> {
+  const withdrawal = await db.withdrawal.findUnique({ where: { id: withdrawalId } });
+  if (!withdrawal) throw new DriverError(404, "NOT_FOUND", "Withdrawal not found.");
+  if (withdrawal.status === "succeeded") return true;
+  if (withdrawal.status !== "reserved") throw new DriverError(409, "WITHDRAWAL_NOT_READY", "This withdrawal is not waiting to be sent.");
+  if (withdrawal.kind !== "founder" || !withdrawal.founderDistributionId) {
+    throw new DriverError(409, "WITHDRAWAL_NOT_READY", "Only a founder distribution can use the bank payout adapter.");
+  }
+  const active = await db.withdrawalAttempt.count({ where: { withdrawalId, state: { in: [...ACTIVE_ATTEMPT_STATES] } } });
+  if (active > 0) throw new DriverError(409, "WITHDRAWAL_IN_FLIGHT", "This withdrawal already has a provider submission.");
+  if (withdrawal.receivedMinor % 100 !== 0) throw new DriverError(409, "INVALID_PAYOUT", "Payout amounts must be whole shillings.");
+
+  const distribution = await db.founderDistribution.findUnique({ where: { id: withdrawal.founderDistributionId } });
+  if (!distribution?.founderKey) throw new DriverError(409, "BENEFICIARY_NOT_APPROVED", "The founder payout account is not usable.");
+  const beneficiary = await db.founderBeneficiary.findUnique({ where: { founderKey: distribution.founderKey } });
+  if (!beneficiary || beneficiary.status !== "approved" || beneficiary.method !== "bank") {
+    throw new DriverError(409, "BENEFICIARY_NOT_APPROVED", "Approve the founder bank payout account before paying.");
+  }
+  const details = {
+    founderKey: distribution.founderKey,
+    bankName: beneficiary.bankName,
+    bankCode: beneficiary.bankCode,
+    accountName: beneficiary.accountName,
+    accountNumber: beneficiary.accountNumber,
+  };
+  const invalid = validateBankBeneficiary(details);
+  if (invalid) throw new DriverError(409, "BENEFICIARY_NOT_APPROVED", invalid);
+  const config = resolveBankPayoutConfig();
+  const readiness = bankPayoutReadiness(config);
+  if (!readiness.ready) {
+    throw new DriverError(503, "BANK_TRANSFER_NOT_CONFIGURED", `${readiness.reason} No money was sent.`);
+  }
+
+  const capability = randomBytes(32).toString("hex");
+  const originatorId = `MR-${randomBytes(8).toString("hex")}`;
+  const claimed = await db.withdrawal.updateMany({
+    where: { id: withdrawalId, status: "reserved" },
+    data: { status: "submitted", submittedAt: new Date() },
+  });
+  if (claimed.count !== 1) throw new DriverError(409, "WITHDRAWAL_CHANGED", "Refresh the withdrawal before sending it again.");
+  const attempt = await db.withdrawalAttempt.create({
+    data: {
+      withdrawalId,
+      callbackHash: createHash("sha256").update(capability).digest("hex"),
+      receiverPhone: bankDestinationLabel(details),
+      amountMinor: withdrawal.receivedMinor,
+      state: "submitted",
+      originatorId,
+    },
+  });
+
+  let result;
+  try {
+    result = await submitBankPayout(
+      { reference: withdrawal.reference, founderKey: distribution.founderKey, amountMinor: withdrawal.receivedMinor, beneficiary: details },
+      { config },
+    );
+  } catch (error) {
+    result = {
+      state: "unknown" as const,
+      receipt: null,
+      providerReference: null,
+      resultCode: "UNKNOWN",
+      resultDesc: error instanceof Error ? error.message : "The bank payout result is unknown.",
+    };
+  }
+
+  if (result.state === "succeeded" && result.receipt) {
+    await db.$transaction(async (tx) => {
+      const current = await tx.withdrawalAttempt.findUnique({ where: { id: attempt.id } });
+      if (!current || ["succeeded", "failed"].includes(current.state)) return;
+      const updated = await tx.withdrawalAttempt.updateMany({
+        where: { id: attempt.id, state: { in: ["submitted", "processing"] } },
+        data: {
+          state: "succeeded",
+          resultCode: result.resultCode,
+          receipt: result.receipt,
+          conversationId: result.providerReference ?? null,
+          originatorId: result.providerReference ?? current.originatorId,
+        },
+      });
+      if (updated.count !== 1) throw new DriverError(409, "RESULT_CONFLICT", "Refresh the payout state before settling it.");
+      await completeWithdrawal(tx, withdrawal, result.receipt);
+    });
+    return true;
+  }
+
+  const definitiveFailure = result.state === "failed";
+  await db.$transaction(async (tx) => {
+    const current = await tx.withdrawalAttempt.findUnique({ where: { id: attempt.id } });
+    if (!current || ["succeeded", "failed"].includes(current.state)) return;
+    await tx.withdrawalAttempt.updateMany({
+      where: { id: attempt.id, state: { in: ["submitted", "processing"] } },
+      data: {
+        state: definitiveFailure ? "failed" : "unknown",
+        conversationId: result.providerReference ?? null,
+        originatorId: result.providerReference ?? current.originatorId,
+        resultCode: result.resultCode,
+      },
+    });
+    if (definitiveFailure) {
+      await releaseReservedFunds(tx, withdrawal, result.resultDesc || "The bank rejected the transfer.");
+    } else {
+      await tx.withdrawal.updateMany({
+        where: { id: withdrawalId, status: { in: ["submitted", "processing"] } },
+        data: { status: result.state === "processing" ? "processing" : "unknown", failureReason: result.resultDesc },
+      });
+    }
+  });
+  await audit({
+    actorId: "system",
+    actorName: "Bank payout service",
+    actorRole: "system",
+    action: "money.withdrawal_submitted",
+    entity: "withdrawal",
+    entityId: withdrawalId,
+    metadata: { provider: config.provider, resultCode: result.resultCode, state: result.state },
+  });
+  return true;
 }
 
 /** Submit a reserved withdrawal exactly once. */

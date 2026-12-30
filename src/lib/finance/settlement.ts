@@ -31,7 +31,8 @@ import {
   nairobiMonthRange,
   previousNairobiPeriod,
 } from "./money";
-import { submitWithdrawal, withdrawalReference } from "./withdrawals";
+import { submitBankWithdrawal, submitWithdrawal, withdrawalReference } from "./withdrawals";
+import { bankDestinationLabel, bankPayoutReadiness, resolveBankPayoutConfig, validateBankBeneficiary } from "./bank-payout";
 import {
   DEFAULT_DISBURSEMENT_DAY,
   FOUNDER_DEFINITIONS,
@@ -508,30 +509,45 @@ export async function payDistribution(
   // Prefer the approved beneficiary record for a named founder. Legacy rows
   // without a founderKey can still use an explicitly supplied phone.
   let phone: string | null = null;
+  let bankDestination: string | null = null;
   if (distribution.founderKey) {
     const beneficiary = await db.founderBeneficiary.findUnique({ where: { founderKey: distribution.founderKey } });
     if (!beneficiary || beneficiary.status !== "approved") {
       throw new DriverError(409, "BENEFICIARY_NOT_APPROVED", `Approve ${distribution.ownerName}'s payout account before paying.`);
     }
     if (beneficiary.method === "bank") {
-      throw new DriverError(503, "BANK_TRANSFER_NOT_CONFIGURED", "Bank-transfer payouts are not configured. No money was sent.");
+      const readiness = bankPayoutReadiness(resolveBankPayoutConfig());
+      if (!readiness.ready) {
+        throw new DriverError(503, "BANK_TRANSFER_NOT_CONFIGURED", `${readiness.reason} No money was sent.`);
+      }
+      const details = {
+        founderKey: distribution.founderKey,
+        bankName: beneficiary.bankName,
+        bankCode: beneficiary.bankCode,
+        accountName: beneficiary.accountName,
+        accountNumber: beneficiary.accountNumber,
+      };
+      const invalid = validateBankBeneficiary(details);
+      if (invalid) throw new DriverError(409, "BENEFICIARY_NOT_APPROVED", invalid);
+      bankDestination = bankDestinationLabel(details);
+    } else {
+      if (beneficiary.method !== "mpesa" || !beneficiary.phone) {
+        throw new DriverError(409, "BENEFICIARY_NOT_APPROVED", "The founder payout account is not usable.");
+      }
+      phone = beneficiary.phone;
     }
-    if (beneficiary.method !== "mpesa" || !beneficiary.phone) {
-      throw new DriverError(409, "BENEFICIARY_NOT_APPROVED", "The founder payout account is not usable.");
-    }
-    phone = beneficiary.phone;
   } else {
     const supplied = text(body.payoutPhone, "Founder M-PESA number", 9, 20);
     phone = daraja.toMpesaMsISDN(supplied);
   }
-  if (!phone) throw new DriverError(400, "INVALID_PHONE", "Enter a valid Safaricom M-PESA number.");
+  if (!phone && !bankDestination) throw new DriverError(400, "INVALID_PHONE", "Enter a valid Safaricom M-PESA number.");
   if (distribution.amountMinor % 100 !== 0) {
     throw new DriverError(409, "INVALID_PAYOUT", "Distribution amounts must be whole shillings.");
   }
   const feeMinor = Math.min(platform.withdrawalFeeMinor, Math.max(0, distribution.amountMinor - 100));
   if (feeMinor % 100 !== 0) throw new DriverError(409, "INVALID_FEE_POLICY", "The payout fee must be whole shillings.");
   const attemptNumber = (distribution.retryCount ?? 0) + 1;
-  const payoutPhone = phone;
+  const payoutPhone = phone ?? bankDestination!;
 
   let withdrawal: { id: string };
   try {
@@ -591,7 +607,8 @@ export async function payDistribution(
   }
 
   try {
-    await submitWithdrawal(withdrawal.id);
+    if (bankDestination) await submitBankWithdrawal(withdrawal.id);
+    else await submitWithdrawal(withdrawal.id);
   } catch (error) {
     const attempts = await db.withdrawalAttempt.count({ where: { withdrawalId: withdrawal.id } });
     await db.withdrawal.update({

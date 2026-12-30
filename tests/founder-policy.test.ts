@@ -160,6 +160,15 @@ describe("founder disbursement planner", () => {
     expect(plan.actions.every((action) => action.action === "hold")).toBe(true);
   });
 
+  it("does not call a closed settlement with profit and no distribution rows no distributable profit", () => {
+    const input = basePlan();
+    input.settlement.status = "closed";
+    input.settlement.distributions = [];
+    const plan = planFounderDisbursement(input);
+    expect(plan.status).toBe("waiting");
+    expect(plan.reason).toBe("WAITING_FOR_APPROVAL");
+  });
+
   it("blocks when the policy is missing, not active, or not matching the statement", () => {
     expect(planFounderDisbursement(basePlan({ policy: null })).reason).toBe("FOUNDER_POLICY_NOT_APPROVED");
     const inactive = basePlan();
@@ -210,6 +219,16 @@ describe("founder disbursement planner", () => {
     expect(bank.status).toBe("partially_ready");
     expect(bank.actions.find((action) => action.founderKey === "demitrios")).toMatchObject({ action: "blocked", reason: "BANK_TRANSFER_NOT_CONFIGURED" });
     expect(bank.actions.find((action) => action.founderKey === "mohammed")).toMatchObject({ action: "pay" });
+
+    const approvedBank = basePlan({
+      beneficiaries: {
+        mohammed: { status: "approved", method: "mpesa" },
+        demitrios: { status: "approved", method: "bank" },
+      },
+      env: { autoEnabled: true, livePayoutsEnabled: true, payoutsPaused: false, bankPayoutsEnabled: true },
+    });
+    const bankReady = planFounderDisbursement(approvedBank);
+    expect(bankReady.actions.find((action) => action.founderKey === "demitrios")).toMatchObject({ action: "pay", reason: "APPROVED_AND_DUE" });
   });
 
   it("retries only the failed founder when the other was paid", () => {

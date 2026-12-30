@@ -78,9 +78,13 @@ intact below.
   `409 FOUNDER_POLICY_GOVERNED`.
 - `FounderBeneficiary` per founder: any change sets `pending_approval` and must
   be approved by a different listed administrator. Accounts are masked in the
-  console. Bank accounts are accepted for future use but payouts return/block as
-  `BANK_TRANSFER_NOT_CONFIGURED` because no approved bank or Business One payout
-  adapter exists yet.
+  console. Bank accounts use the bank payout adapter in `src/lib/finance/bank-payout.ts`
+  (`business_one` or `bank_transfer`). Sandbox mode is allowed only in local demo
+  or tests and is tested in `tests/founder-bank-payout.test.ts`. Live bank payouts
+  stay blocked as `BANK_TRANSFER_NOT_CONFIGURED` until all `MIRELI_BANK_PAYOUT_*`
+  credentials, rules approval, `MIRELI_BANK_PAYOUTS_ENABLED=true` and
+  `MPESA_LIVE_PAYOUTS_ENABLED=true` are set. No real provider contract was verified
+  or called, and no live bank payout was run.
 - Ledger accounts added: `payment_charges_expense`, `tax_provision` (liability,
   restricted cash) and `company_reserves` (equity). Settlement close stores all
   deduction figures, retention, retained amount, eligible profit and pool.
@@ -97,7 +101,8 @@ intact below.
 5. `MIRELI_FOUNDER_SETTLEMENT_AUTOMATION=true` (scheduler flag; the scheduler
    runs in `src/instrumentation.ts`), `MIRELI_FOUNDER_AUTO_DISBURSEMENTS_ENABLED=true`
    and `MPESA_LIVE_PAYOUTS_ENABLED=true`; payouts not paused.
-6. Approved M-Pesa beneficiary for that founder.
+6. Approved M-Pesa beneficiary for that founder, or an approved bank beneficiary
+   with the bank payout adapter ready under its gates.
 
 If one founder succeeds and the other fails, the paid founder is skipped, the
 failed founder's entitlement stays recorded and only that founder is retried
@@ -126,7 +131,7 @@ paid.
 | Statements (read-only, identical) | Implemented, API + UI code present | UI not viewed in browser |
 | Day-5 auto settlement scheduler | Code present, flag-gated off | Not run against a live scheduler/DB |
 | M-Pesa payout (approved beneficiary) | Reuses existing withdrawal engine, tested via mocks | Live real payout not run |
-| Business One payout / authorized bank transfer | **Not built** | Bank beneficiary path stays blocked |
+| Business One payout / authorized bank transfer | Adapter implemented; sandbox-tested | Live payout blocked until credentials and rules are approved; no real provider call |
 | Migration applied to DB | **Not done** | Review before `npm run db:deploy` |
 
 ### Verification (checkpoint 2)
@@ -274,7 +279,7 @@ File: `src/lib/city-rides/ledger.ts`
 | City Ride passenger UI | **Not built** | No passenger-facing city-ride screen yet |
 | City Ride driver dispatch/completion | Service functions + catch-all route handler present | In-memory tests for accept/start/complete and listing; HTTP route not directly tested; no live run |
 | Reserve, Hire, Shuttle, Executive, Events, Tours, Business, Partners, Intercity, Delivery, Fleet | **Not built** | Seeded disabled/draft in catalogue |
-| Safaricom Business One C2B/B2C adapter | **Not built** | Existing Daraja STK/B2C code untouched |
+| Safaricom Business One C2B/B2C adapter | **Not built** | Founder bank payout adapter is separate and sandbox-only |
 | Founder distribution reconciliation/approval workflow | Implemented separately in checkpoint 2 | Policy, automation and statement tests; migration not applied |
 | Android Driver app changes | None in this checkpoint | — |
 
@@ -350,9 +355,11 @@ SESSION_SECRET
 ```
 
 Safaricom Business One C2B/B2C integration is **not implemented in this
-checkpoint**. No credentials were added, requested or exposed. Real money
-movement remains disabled by the existing flags (`MPESA_LIVE_PAYOUTS_ENABLED`,
-`MPESA_LIVE_REFUNDS_ENABLED`).
+checkpoint**. The founder bank/Business One payout adapter is implemented as a
+sandbox-tested adapter with configurable live gates in `src/lib/finance/bank-payout.ts`.
+No real credentials were added, requested or exposed. Real money movement remains
+disabled by the existing flags (`MPESA_LIVE_PAYOUTS_ENABLED`, `MPESA_LIVE_REFUNDS_ENABLED`)
+and the `MIRELI_BANK_PAYOUT*` flags.
 
 ## Next work required for the full directive
 
@@ -365,8 +372,8 @@ movement remains disabled by the existing flags (`MPESA_LIVE_PAYOUTS_ENABLED`,
    quote, booking, payment and driver completion against a real database. Add
    dispatch/assignment, cancellation evidence and driver wallet integration before
    widening the pilot.
-4. Add M-Pesa Business One adapter and real reconciliation/outbox work only
-   after approved credential names and official API contracts are verified.
+4. Verify approved credential names and official Business One/bank API contracts
+   before enabling live founder bank payouts; keep live mode off until then.
 5. Build the remaining services incrementally on the shared catalogue and
    versioned pricing tables; keep unbuilt services disabled.
 6. Legal/regulatory checks (NTSA, insurance, ODPC, taxation, tourism, parcel)

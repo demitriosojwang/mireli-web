@@ -169,16 +169,44 @@ const november = new Date("2026-12-02T09:00:00+03:00");
 const dec5 = new Date("2026-12-05T09:00:00+03:00");
 
 describe("monthly founder settlement automation", () => {
-  it("auto-closes the previous month and waits for approval when none exists", async () => {
+  it("does not auto-close during the reconciliation window on day 2", async () => {
     currentSettlement = null;
     const run = await runMonthlyFounderSettlement({ now: november });
-    expect(mocks.closeSettlement).toHaveBeenCalledWith({ period: "2026-11", autoClosed: true }, expect.anything(), { now: november });
+    expect(mocks.closeSettlement).not.toHaveBeenCalled();
+    expect(run.period).toBe("2026-11");
+    expect(run.autoClosed).toBe(false);
+    expect(run.status).toBe("waiting");
+    expect(run.reason).toBe("RECONCILIATION_WINDOW_OPEN");
+    expect(run.plan.actions.every((action) => action.action === "hold")).toBe(true);
+    expect(mocks.payDistribution).not.toHaveBeenCalled();
+    expect(run.statement).toBeNull();
+  });
+
+  it("auto-closes the previous month on day 4 after reconciliation and waits for approval", async () => {
+    currentSettlement = null;
+    const now = new Date("2026-12-04T09:00:00+03:00");
+    const run = await runMonthlyFounderSettlement({ now });
+    expect(mocks.closeSettlement).toHaveBeenCalledWith({ period: "2026-11", autoClosed: true }, expect.anything(), { now });
     expect(run.period).toBe("2026-11");
     expect(run.autoClosed).toBe(true);
     expect(run.status).toBe("waiting");
     expect(run.reason).toBe("WAITING_FOR_APPROVAL");
     expect(mocks.payDistribution).not.toHaveBeenCalled();
     expect(run.statement).not.toBeNull();
+  });
+
+  it("does not report a closed settlement not yet approved or paid with profit as no distributable profit", async () => {
+    currentSettlement = settlementRow({
+      status: "closed",
+      providerFundsVerified: false,
+      approvedBy: null,
+      distributions: [],
+    });
+    const run = await runMonthlyFounderSettlement({ now: new Date("2026-12-04T09:00:00+03:00") });
+    expect(run.status).toBe("waiting");
+    expect(run.reason).toBe("WAITING_FOR_APPROVAL");
+    expect(run.statement?.payoutStatus).toBe("waiting_for_approval");
+    expect(mocks.payDistribution).not.toHaveBeenCalled();
   });
 
   it("pays both entitlements on day 5 when every gate is open", async () => {

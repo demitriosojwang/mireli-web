@@ -16,6 +16,8 @@ export function createFinanceDb() {
     audits: [] as Row[],
     config: null as Row | null,
     driver: null as Row | null,
+    founderDistributions: [] as Row[],
+    beneficiaries: new Map<string, Row>(),
     seq: 0,
   });
   let state = empty();
@@ -207,7 +209,33 @@ export function createFinanceDb() {
       },
     },
     auditLog: { create: async ({ data }: Row) => { state.audits.push(data); return { ...data, id: `audit-${state.audits.length}` }; } },
-    founderDistribution: { updateMany: async () => ({ count: 0 }), update: async () => ({}) },
+    founderBeneficiary: {
+      findUnique: async ({ where }: Row) => {
+        const row = state.beneficiaries.get(where.founderKey);
+        return row ? { ...row } : null;
+      },
+    },
+    founderDistribution: {
+      findUnique: async ({ where }: Row) => {
+        const row = state.founderDistributions.find((item) => item.id === where.id);
+        return row ? { ...row } : null;
+      },
+      updateMany: async ({ where, data }: Row) => {
+        const rows = state.founderDistributions.filter((row) =>
+          (!where.id || row.id === where.id) &&
+          (!where.status || row.status === where.status) &&
+          (where.withdrawalId === undefined || row.withdrawalId === where.withdrawalId),
+        );
+        for (const row of rows) Object.assign(row, data);
+        return { count: rows.length };
+      },
+      update: async ({ where, data }: Row) => {
+        const row = state.founderDistributions.find((item) => item.id === where.id);
+        if (!row) throw new Error("founder distribution missing");
+        Object.assign(row, data);
+        return { ...row };
+      },
+    },
     settlement: { findUnique: async () => null, findMany: async () => [] },
     refundRecord: { aggregate: async () => ({ _sum: { amount: 0 } }) },
     $queryRaw: async () => [],
@@ -221,6 +249,8 @@ export function createFinanceDb() {
       reservedMinor?: number;
       config?: Row;
       driver?: Row;
+      founderDistribution?: Row;
+      beneficiary?: Row;
     } = {}) {
       state = empty();
       state.config = {
@@ -247,6 +277,8 @@ export function createFinanceDb() {
         reservedMinor: seed.reservedMinor ?? 0,
         version: 1,
       });
+      if (seed.founderDistribution) state.founderDistributions.push({ ...seed.founderDistribution });
+      if (seed.beneficiary) state.beneficiaries.set(seed.beneficiary.founderKey, { ...seed.beneficiary });
     },
     __wallet(driverId = "driver-1") {
       return { ...state.wallets.get(driverId)! };
@@ -262,6 +294,9 @@ export function createFinanceDb() {
     },
     __audits() {
       return [...state.audits];
+    },
+    __founderDistributions() {
+      return state.founderDistributions.map((row) => ({ ...row }));
     },
   };
 }
