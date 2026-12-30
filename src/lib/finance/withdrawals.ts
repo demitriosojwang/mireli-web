@@ -122,6 +122,9 @@ async function resolvePayoutContext() {
     if (!base.startsWith("https://")) {
       throw new DriverError(503, "PAYOUT_NOT_READY", "A verified HTTPS payout callback is required before withdrawals can open.");
     }
+    if (!daraja.driverPayoutProviderReady(creds)) {
+      throw new DriverError(503, "PAYOUT_NOT_READY", "The M-Pesa initiator and production credentials are not ready. Your balance is not affected.");
+    }
   }
   let callbackToken: string | null = null;
   if (!demo) {
@@ -409,6 +412,9 @@ export async function submitWithdrawal(withdrawalId: string): Promise<boolean> {
   if (withdrawal.receivedMinor % 100 !== 0) throw new DriverError(409, "INVALID_PAYOUT", "Payout amounts must be whole shillings.");
 
   const { demo, base, callbackToken } = await resolvePayoutContext();
+  if (withdrawal.kind === "founder" && !demo && process.env.MIRELI_FOUNDER_MPESA_PAYOUTS_ENABLED !== "true") {
+    throw new DriverError(503, "FOUNDER_PAYOUTS_DISABLED", "Founder M-Pesa distributions require separate release approval.");
+  }
   const capability = randomBytes(32).toString("hex");
   const originatorId = `MR-${randomBytes(8).toString("hex")}`;
   const claimed = await db.withdrawal.updateMany({

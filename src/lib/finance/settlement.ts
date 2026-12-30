@@ -541,6 +541,11 @@ export async function payDistribution(
     phone = daraja.toMpesaMsISDN(supplied);
   }
   if (!phone && !bankDestination) throw new DriverError(400, "INVALID_PHONE", "Enter a valid Safaricom M-PESA number.");
+  // Driver withdrawal release must never implicitly authorize founder disbursements.
+  if (phone && process.env.MIRELI_FOUNDER_MPESA_PAYOUTS_ENABLED !== "true") {
+    const creds = await daraja.resolveDaraja();
+    if (creds.mode !== "mock") throw new DriverError(503, "FOUNDER_PAYOUTS_DISABLED", "Founder M-Pesa distributions require separate release approval.");
+  }
   if (distribution.amountMinor % 100 !== 0) {
     throw new DriverError(409, "INVALID_PAYOUT", "Distribution amounts must be whole shillings.");
   }

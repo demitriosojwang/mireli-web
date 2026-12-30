@@ -327,9 +327,9 @@ export async function walletSnapshot(driverId: string): Promise<WalletSnapshot> 
       })
     : null;
   const destination = driver.payoutDestination;
-  const live =
-    (await import("@/lib/daraja").then((module) => module.resolveDaraja())).mode === "live" &&
-    process.env.MPESA_LIVE_PAYOUTS_ENABLED === "true";
+  const daraja = await import("@/lib/daraja");
+  const credentials = await daraja.resolveDaraja();
+  const live = credentials.mode === "live" && daraja.driverPayoutProviderReady(credentials);
   // Policy failures must not hide the balance; the limits simply close.
   const limitsOk = !!config;
   void policyFor(context, false);

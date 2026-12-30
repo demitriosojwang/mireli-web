@@ -126,6 +126,24 @@ describe("approved bank / Business One payout adapter gates", () => {
 });
 
 describe("founder bank payout lifecycle (sandbox)", () => {
+  it("does not let driver payout approval authorize a founder M-Pesa payout", async () => {
+    store.__reset({ founderDistribution: distribution, beneficiary: { ...beneficiary, method: "mpesa", phone: "+254712345678" } });
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("MIRELI_DEMO_MODE", "false");
+    vi.stubEnv("MPESA_MODE", "live");
+    vi.stubEnv("MPESA_ENVIRONMENT", "production");
+    vi.stubEnv("MPESA_CONSUMER_KEY", "fake-test-key");
+    vi.stubEnv("MPESA_CONSUMER_SECRET", "fake-test-secret");
+    vi.stubEnv("MPESA_SHORTCODE", "7106604");
+    vi.stubEnv("MPESA_PASSKEY", "fake-test-passkey");
+    vi.stubEnv("MPESA_LIVE_PAYOUTS_ENABLED", "true");
+    vi.stubEnv("MIRELI_FOUNDER_MPESA_PAYOUTS_ENABLED", "false");
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    await expect(payDistribution("dist-m", {}, actor)).rejects.toMatchObject({ code: "FOUNDER_PAYOUTS_DISABLED" });
+    expect(store.__withdrawals()).toHaveLength(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
   it("pays an approved bank beneficiary in sandbox and records the ledger and receipt", async () => {
     vi.stubEnv("MIRELI_BANK_PAYOUT_MODE", "sandbox");
     vi.stubEnv("MIRELI_BANK_PAYOUT_PROVIDER", "business_one");

@@ -23,6 +23,8 @@ portal). `FS-KYC-Monetized` is PENDING and **must not be used**. Reversals stay 
 > `MPESA_B2C_PRODUCT_APPROVED`. Reversals stay disabled; FS-KYC-Monetized stays unused.
 > Any Daraja value that was pasted into chat/email should be rotated on the portal and re-entered
 > with `scripts/daraja-secrets-prompt.ps1`.
+>
+> **31 Dec 2026 driver staging:** `mireliapi` activated with restricted B2C, balance and transaction-status API roles. The operator generated the production security credential using Safaricom Daraja and staged it through `scripts/stage-driver-daraja.ps1`; AWS confirmed four scoped keys changed. Passenger keys were preserved and `MPESA_LIVE_PAYOUTS_ENABLED=false`. This is credential storage, not verified live withdrawal readiness. Use `scripts/check-driver-daraja-runtime.ps1` for the redacted VM readback. The local release candidate requires separate founder M-Pesa approval (`MIRELI_FOUNDER_MPESA_PAYOUTS_ENABLED=true`) before any live founder disbursement; keep it unset for driver-only release. Deploy and verify the candidate before enabling driver payouts.
 
 ## 1. Product status and what each one unlocks
 

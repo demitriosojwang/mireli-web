@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 const mocks = vi.hoisted(() => ({
   b2c: vi.fn(),
   resolveDaraja: vi.fn(),
+  driverPayoutProviderReady: vi.fn(),
   callbackUrls: vi.fn(),
   audit: vi.fn(),
 }));
@@ -17,6 +18,7 @@ vi.mock("@/lib/runtime-mode", () => ({ isLocalDemoEnabled: () => false }));
 vi.mock("@/lib/daraja", () => ({
   RESULT_CODES: { SUCCESS: "0", TIMEOUT: "1007" },
   resolveDaraja: mocks.resolveDaraja,
+  driverPayoutProviderReady: mocks.driverPayoutProviderReady,
   callbackUrls: mocks.callbackUrls,
   b2c: mocks.b2c,
 }));
@@ -66,6 +68,7 @@ beforeEach(() => {
   vi.stubEnv("MPESA_LIVE_PAYOUTS_ENABLED", "true");
   vi.stubEnv("MPESA_B2C_PRODUCT_APPROVED", "true");
   mocks.resolveDaraja.mockResolvedValue({ mode: "live", callbackBaseUrl: "https://mireli.example" });
+  mocks.driverPayoutProviderReady.mockReturnValue(true);
   mocks.callbackUrls.mockReturnValue({
     b2cResult: "https://mireli.example/api/pay/mpesa/b2c/result?mireli_token=token",
   });
@@ -205,6 +208,14 @@ describe("driver withdrawal lifecycle", () => {
       requestWithdrawal("driver-1", { amountMinor: 100_000, clientRequestId: "req-00000014" }),
     ).rejects.toMatchObject({ code: "LIVE_PAYOUTS_DISABLED" });
     expect(store.__withdrawals()).toHaveLength(0);
+  });
+
+  it("does not reserve funds when the production initiator is not ready", async () => {
+    mocks.driverPayoutProviderReady.mockReturnValue(false);
+    await expect(requestWithdrawal("driver-1", { amountMinor: 100_000, clientRequestId: "req-credential-not-ready" })).rejects.toMatchObject({ code: "PAYOUT_NOT_READY" });
+    expect(store.__withdrawals()).toHaveLength(0);
+    expect(store.__wallet().availableMinor).toBe(500_000);
+    expect(mocks.b2c).not.toHaveBeenCalled();
   });
 
   it("refuses to reserve funds until B2C is explicitly approved for the app", async () => {
