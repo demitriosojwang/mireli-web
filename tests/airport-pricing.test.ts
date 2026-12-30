@@ -7,20 +7,20 @@ describe("airport transfer pricing", () => {
       ratePerKm: 150,
       distanceFare: 1_500,
       totalAmount: 1_500,
-      serviceFeeAmount: 250,
+      serviceFeeAmount: 200,
       vatMinor: 24_000,
-      driverPayoutMinor: 101_000,
+      driverPayoutMinor: 106_000,
     });
   });
 
-  it.each([6, 10, 11])("uses KSh 216 per km for a %i-seat vehicle", (capacity) => {
+  it.each([4, 6, 10, 11])("uses KSh 150 per km for a %i-seat vehicle", (capacity) => {
     expect(calculateAirportTransferFare(10_000, capacity)).toMatchObject({
-      ratePerKm: 216,
-      distanceFare: 2_160,
-      totalAmount: 2_160,
-      serviceFeeAmount: 250,
-      vatMinor: 34_560,
-      driverPayoutMinor: 156_440,
+      ratePerKm: 150,
+      distanceFare: 1_500,
+      totalAmount: 1_500,
+      serviceFeeAmount: 200,
+      vatMinor: 24_000,
+      driverPayoutMinor: 106_000,
     });
   });
 
@@ -28,9 +28,9 @@ describe("airport transfer pricing", () => {
     expect(calculateAirportTransferFare(1_000, 4)).toMatchObject({
       distanceFare: 150,
       totalAmount: 298,
-      serviceFeeAmount: 250,
+      serviceFeeAmount: 200,
       vatMinor: 4_768,
-      driverPayoutMinor: 32,
+      driverPayoutMinor: 5_032,
     });
   });
 
