@@ -8,10 +8,21 @@ Status snapshot (30 Dec 2026, 15:21 EAT): the Daraja production app for shortcod
 shows all **seven core products APPROVED**, including **B2C** (verified by Dot from the Daraja
 portal). `FS-KYC-Monetized` is PENDING and **must not be used**. Reversals stay **disabled**.
 
-> **Live money movement is still OFF and must stay OFF until a final reviewed approval.**
-> Storing/rotating credentials (Stage 1) does not enable payments or withdrawals: the operator
-> scripts default to `MPESA_MODE=mock`, `MPESA_B2C_PRODUCT_APPROVED=false` and
-> `MPESA_LIVE_PAYOUTS_ENABLED=false`. Flipping to live (Stage 2) is a separate, reviewed change.
+> **Status update — 30 Dec 2026 (owner-approved live release of passenger payments):**
+> the production runtime secret now holds shortcode `7106604` (NURHELI SOLUTIONS LTD),
+> `MPESA_MODE=live`, `MPESA_ENVIRONMENT=production`, `MPESA_STK_TRANSACTION_TYPE=CustomerPayBillOnline`,
+> `MPESA_STK_PARTY_B=7106604`, `MPESA_CALLBACK_BASE_URL=https://mireli.online`,
+> `MPESA_APPROVED_PRODUCTS=stk_push,c2b,dynamic_qr,transaction_status,account_balance,pull_transactions`
+> and the consumer key/secret/passkey. After the VM restart `mireli-app` was active and
+> `https://mireli.online/api/pay/options` returned `200 {"methods":["mpesa_stk"]}`.
+> **Driver payouts (B2C) remain OFF**: `MPESA_B2C_SHORTCODE=7106604` is set, but
+> `MPESA_B2C_PRODUCT_APPROVED`, `MPESA_LIVE_PAYOUTS_ENABLED`, the B2C initiator
+> (`MPESA_INITIATOR_NAME`, `MPESA_INITIATOR_PASSWORD` / `MPESA_SECURITY_CREDENTIAL` or `MPESA_CERT`)
+> are still unset. Add the initiator from the M-Pesa Org portal, then enable the two B2C gates.
+> `/usr/local/bin/mireli-start` now also allowlists `MPESA_MODE`, `MPESA_APPROVED_PRODUCTS`,
+> `MPESA_B2C_PRODUCT_APPROVED`. Reversals stay disabled; FS-KYC-Monetized stays unused.
+> Any Daraja value that was pasted into chat/email should be rotated on the portal and re-entered
+> with `scripts/daraja-secrets-prompt.ps1`.
 
 ## 1. Product status and what each one unlocks
 
