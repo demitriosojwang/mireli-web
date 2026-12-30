@@ -9,10 +9,10 @@ import { connection } from "next/server";
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.MIRELI_PUBLIC_ORIGIN?.replace(/\/$/, "") || "https://mireli.online"),
-  title: "Mi-Reli — SGR ride booking from Mombasa Terminus",
+  title: "Mireli — Rides, SGR transfers and airport rides across Kenya",
   description:
-    "Plan a ground ride from Mombasa Terminus with Mi-Reli. Approved stops, published train times, fares, and cab availability appear in the booking flow when service is open.",
-  keywords: ["Mi-Reli", "Mombasa", "SGR", "Madaraka Express", "Mombasa Terminus", "shared rides", "private cab"],
+    "Book SGR transfers, airport rides and city rides with Mireli anywhere in Kenya. Upfront prices, M-Pesa payment and verified drivers, countrywide.",
+  keywords: ["Mireli", "Kenya", "SGR", "Madaraka Express", "Mombasa Terminus", "Nairobi", "city rides", "airport rides", "shared rides", "private cab"],
   icons: {
     icon: "/mireli-logo.jpeg",
     apple: "/icons/apple-touch-icon.png",
@@ -28,7 +28,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#26304a",
+  themeColor: "#164d3e",
   // viewport-fit=cover is what lets a Home-Screen PWA draw under the iPhone
   // notch and home indicator; the safe-area padding in globals.css keeps
   // content clear of both.

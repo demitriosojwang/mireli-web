@@ -151,6 +151,21 @@ export type PendingEstimate = { pendingMinor: number; trips: number };
 /** Collected fares for this driver's unfinished trips. These are not
  *  withdrawable and are computed with the policy in force today. */
 export async function pendingEarnings(driverId: string): Promise<PendingEstimate> {
+  // City Rides: the passenger has paid, the ride is assigned to this driver or
+  // open to them, and it has not completed yet. The posted driver fare is the
+  // exact amount completion will release (the tariff snapshot is immutable).
+  const cityRides = await db.cityRideBooking.findMany({
+    where: {
+      driverId,
+      paymentStatus: "paid",
+      status: { in: ["confirmed", "driver_assigned", "in_progress"] },
+    },
+    select: { id: true, driverFareMinor: true },
+    take: 200,
+  });
+  const cityRidePendingMinor = cityRides.reduce((sum, ride) => sum + ride.driverFareMinor, 0);
+  const cityRideTrips = new Set(cityRides.map((ride) => ride.id)).size;
+
   const held = await db.ledgerEntry.findMany({
     where: {
       status: "held",
@@ -170,12 +185,12 @@ export async function pendingEarnings(driverId: string): Promise<PendingEstimate
     },
     take: 200,
   });
-  if (!held.length) return { pendingMinor: 0, trips: 0 };
+  if (!held.length) return { pendingMinor: cityRidePendingMinor, trips: cityRideTrips };
   const policies = await loadApplicablePolicies(db, driverId, new Date());
   const fallback = configFallbackPolicy(
     (await db.platformConfig.findUnique({ where: { id: "main" }, select: { commissionRate: true } }))?.commissionRate ?? 0.1,
   );
-  let pendingMinor = 0;
+  let pendingMinor = cityRidePendingMinor;
   for (const entry of held) {
     if (entry.airportTransfer) {
       pendingMinor += kesToMinor(entry.totalAmount) - (entry.vatMinor || entry.vatAmount * 100) - kesToMinor(entry.airportTransfer.serviceFeeAmount);
@@ -201,7 +216,7 @@ export async function pendingEarnings(driverId: string): Promise<PendingEstimate
     }
   }
   const earningIds = held.map((entry) => entry.booking?.id ?? entry.airportTransfer?.id).filter((id): id is string => !!id);
-  return { pendingMinor, trips: new Set(earningIds).size };
+  return { pendingMinor, trips: new Set(earningIds).size + cityRideTrips };
 }
 
 async function policyContext(driverId: string) {
@@ -273,7 +288,7 @@ export async function walletSnapshot(driverId: string): Promise<WalletSnapshot> 
   });
   if (!driver) throw new DriverError(404, "NOT_FOUND", "Driver account not found.");
   const wallet = await driverWallet(driverId);
-  const [pending, processing, lifetime, withdrawn, lastWithdrawal, usedToday, config, context] = await Promise.all([
+  const [pending, processing, lifetime, withdrawn, lastWithdrawal, usedToday, config, context, cityRides] = await Promise.all([
     pendingEarnings(driverId),
     db.withdrawal.aggregate({
       where: { driverId, status: { in: ["submitted", "processing"] } },
@@ -299,6 +314,11 @@ export async function walletSnapshot(driverId: string): Promise<WalletSnapshot> 
     }),
     db.platformConfig.findUnique({ where: { id: "main" } }),
     policyContext(driverId),
+    db.cityRideBooking.aggregate({
+      where: { driverId, paymentStatus: "paid", status: "completed" },
+      _sum: { driverFareMinor: true },
+      _count: { id: true },
+    }),
   ]);
   const receipt = lastWithdrawal
     ? await db.withdrawalAttempt.findFirst({
@@ -321,7 +341,7 @@ export async function walletSnapshot(driverId: string): Promise<WalletSnapshot> 
     reservedMinor: wallet.reservedMinor,
     pendingMinor: pending.pendingMinor,
     processingMinor: processing._sum.amountMinor ?? 0,
-    lifetimeEarningsMinor: lifetime._sum.netMinor ?? 0,
+    lifetimeEarningsMinor: (lifetime._sum.netMinor ?? 0) + (cityRides._sum.driverFareMinor ?? 0),
     totalWithdrawnMinor: withdrawn._sum.amountMinor ?? 0,
     withdrawalsCount: withdrawn._count.id ?? 0,
     commissionPaidMinor: lifetime._sum.commissionMinor ?? 0,
@@ -370,6 +390,7 @@ export type WalletLine = {
   status: string;
   tripId: string | null;
   bookingId: string | null;
+  cityRideBookingId: string | null;
   withdrawalId: string | null;
   withdrawalReference: string | null;
   grossMinor: number | null;
@@ -421,6 +442,7 @@ export async function walletTransactions(
           description: true,
           occurredAt: true,
           bookingId: true,
+          cityRideBookingId: true,
           tripId: true,
           withdrawalId: true,
         },
@@ -432,7 +454,15 @@ export async function walletTransactions(
   });
   const page = rows.slice(0, limit);
   const bookingIds = page.map((row) => row.journal.bookingId).filter((id): id is string => !!id);
+  const cityRideIds = page.map((row) => row.journal.cityRideBookingId).filter((id): id is string => !!id);
   const withdrawalIds = page.map((row) => row.journal.withdrawalId).filter((id): id is string => !!id);
+  const cityRides = cityRideIds.length
+    ? await db.cityRideBooking.findMany({
+        where: { id: { in: cityRideIds } },
+        select: { id: true, driverFareMinor: true, accessFeeMinor: true, totalMinor: true },
+      })
+    : [];
+  const cityRideById = new Map(cityRides.map((ride) => [ride.id, ride]));
   const allocations = bookingIds.length
     ? await db.earningsAllocation.findMany({ where: { bookingId: { in: bookingIds }, driverId } })
     : [];
@@ -474,6 +504,7 @@ export async function walletTransactions(
         status: allocation?.status ?? "available",
         tripId: journal.tripId,
         bookingId: journal.bookingId,
+        cityRideBookingId: null,
         withdrawalId: null,
         withdrawalReference: null,
         grossMinor: allocation?.fareMinor ?? null,
@@ -495,6 +526,35 @@ export async function walletTransactions(
         receipt: null,
         failureReason: null,
       };
+    } else if (journal.kind === "earnings" && journal.cityRideBookingId) {
+      // City Ride completion credits the driver's withdrawable balance with the
+      // full posted driver fare; the passenger-paid access fee is separate.
+      const ride = cityRideById.get(journal.cityRideBookingId);
+      line = {
+        id: row.id,
+        type: "trip_earning",
+        direction,
+        amountMinor: row.amountMinor,
+        occurredAt: journal.occurredAt.toISOString(),
+        reference: journal.reference,
+        description: journal.description,
+        status: "available",
+        tripId: journal.tripId,
+        bookingId: null,
+        cityRideBookingId: journal.cityRideBookingId,
+        withdrawalId: null,
+        withdrawalReference: null,
+        grossMinor: ride?.totalMinor ?? null,
+        commissionMinor: 0,
+        platformFeeMinor: ride?.accessFeeMinor ?? null,
+        surchargeMinor: 0,
+        surchargeKeepMinor: null,
+        dropoffAddress: null,
+        dropoffPin: null,
+        netMinor: row.amountMinor,
+        receipt: null,
+        failureReason: null,
+      };
     } else if ((journal.kind === "withdrawal" || journal.kind === "withdrawal_settlement") && journal.withdrawalId) {
       const withdrawal = withdrawalById.get(journal.withdrawalId);
       line = {
@@ -508,6 +568,7 @@ export async function walletTransactions(
         status: withdrawal?.status ?? "reserved",
         tripId: null,
         bookingId: null,
+        cityRideBookingId: null,
         withdrawalId: journal.withdrawalId,
         withdrawalReference: withdrawal?.reference ?? null,
         grossMinor: null,
@@ -533,6 +594,7 @@ export async function walletTransactions(
         status: "completed",
         tripId: journal.tripId,
         bookingId: journal.bookingId,
+        cityRideBookingId: journal.cityRideBookingId,
         withdrawalId: journal.withdrawalId,
         withdrawalReference: withdrawalById.get(journal.withdrawalId ?? "")?.reference ?? null,
         grossMinor: null,

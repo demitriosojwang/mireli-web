@@ -50,7 +50,7 @@ export function AirportsFlow({ onMapChange }: { onMapChange: (map: RideMapSelect
   const pickCoordinate = useCallback((pin: TransferPin) => {
     if (pinAddress === null || !airport || !selectedAirport) return;
     if (!isTransferPin(pin) || (direction === "from" && !nearAirport(pin, selectedAirport.point))) {
-      setPinError(direction === "from" ? "Choose a pickup pin near this airport." : "Choose a pickup pin on the Kenya coast.");
+      setPinError(direction === "from" ? "Choose a pickup pin near this airport." : "Choose a valid pickup pin in Kenya.");
       return;
     }
     if (direction === "from") setAirportOverride({ airport, pin });

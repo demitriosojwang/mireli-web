@@ -10,6 +10,7 @@ import { describeCancellationCutoff } from "@/lib/cancellation-policy";
 import { bookingFeePerUnit } from "@/lib/vehicle-fares";
 import { vehicleCategoryFromCabType } from "@/lib/vehicle-types";
 import { OFFSTAGE_MAX_HAILS_PER_TRIP } from "@/lib/offstage-schedule";
+import { terminusForRoute, trainDepartsAtTerminus } from "@/lib/sgr-terminus";
 
 /** Bookable departures for a date + direction. */
 export async function GET(req: NextRequest) {
@@ -121,20 +122,28 @@ export async function GET(req: NextRequest) {
       ).length;
       const vehicleCategory = vehicleCategoryFromCabType(t.driver?.cabType);
       const isFromTerminus = t.direction === "FROM_TERMINUS";
+      // Coast routes are anchored at Mombasa Terminus; Nairobi routes at Nairobi
+      // Terminus, so the same timetable serves drivers on either side.
+      const terminus = terminusForRoute(t.route);
+      const trainDepartsHere = Boolean(t.train && trainDepartsAtTerminus(terminus, t.train.direction));
       const train = t.train
         ? {
             id: t.train.id,
             name: t.train.name,
-            // MTM event time: the departure we race for, or the arrival we meet
-            mtmTime: t.train.direction === "MBA_TO_NBO" ? t.train.originTime : t.train.destTime,
-            ntmTime: t.train.direction === "MBA_TO_NBO" ? t.train.destTime : t.train.originTime,
-            eventKind: t.train.direction === "MBA_TO_NBO" ? "departs_mtm" : "arrives_mtm",
+            // Event time at this route's terminus: the departure we race for,
+            // or the arrival we meet.
+            mtmTime: trainDepartsHere ? t.train.originTime : t.train.destTime,
+            ntmTime: trainDepartsHere ? t.train.destTime : t.train.originTime,
+            eventKind: terminus === "NTM"
+              ? trainDepartsHere ? "departs_ntm" : "arrives_ntm"
+              : trainDepartsHere ? "departs_mtm" : "arrives_mtm",
           }
         : null;
       return {
         id: t.id,
         routeId: t.route.id,
         routeName: t.route.name,
+        terminus,
         durationMinutes: t.route.durationMinutes,
         charterPrice: t.route.charterPrice,
         platformFeeAmount: bookingFeePerUnit(vehicleCategory, cfg.bookingFeeAmount),
@@ -148,7 +157,7 @@ export async function GET(req: NextRequest) {
         // FROM_TERMINUS: departureAt itself is the terminus departure.
         terminusAt: isFromTerminus
           ? t.departureAt
-          : t.train && t.train.direction === "MBA_TO_NBO"
+          : t.train && trainDepartsHere
               ? new Date(
                   t.departureAt.getTime() +
                     (CAB_LEAD_MINUTES - cfg.terminusArrivalBufferMinutes) * 60 * 1000,

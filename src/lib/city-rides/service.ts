@@ -29,17 +29,11 @@ import {
   parseRegions,
   type ServiceCatalogueState,
 } from "@/lib/services/catalogue";
+import { lockCityRideRow, lockCityRideRules } from "@/lib/city-rides/row-lock";
 
 export const CITY_RIDE_RULE_SERVICE = "city_ride";
 export const CITY_RIDE_CATALOGUE_KEY = "ride";
 export const CITY_RIDE_QUOTE_VALID_MS = 15 * 60_000;
-
-/** Serialize City Ride rule writes and keep quote/booking snapshots consistent with activation. */
-async function lockCityRideRules(tx: Prisma.TransactionClient, shared = false) {
-  const key = `city_ride_rules:${CITY_RIDE_RULE_SERVICE}`;
-  if (shared) await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${key}))`;
-  else await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
-}
 
 type Actor = { id: string; name: string };
 
@@ -547,7 +541,7 @@ export async function createCityRideBooking(input: {
         const existing = await tx.cityRideBooking.findUnique({ where: { idempotencyKey } });
         if (existing) return idempotentBooking(existing, passengerId);
       }
-      await tx.$queryRaw`SELECT "id" FROM "FareQuote" WHERE "id" = ${input.quoteId as string} FOR UPDATE`;
+      await lockCityRideRow(tx, "FareQuote", input.quoteId as string);
       const quote = await tx.fareQuote.findUnique({ where: { id: input.quoteId as string } });
       if (!quote || quote.service !== CITY_RIDE_RULE_SERVICE) {
         throw new DriverError(404, "QUOTE_NOT_FOUND", "Quote not found.");
@@ -624,11 +618,43 @@ export async function createCityRideBooking(input: {
   return created;
 }
 
+type PassengerDriverRow = {
+  id: string;
+  name: string;
+  cabType: string;
+  capacity: number;
+  plate: string;
+  rating: number;
+};
+
+/** Driver details a passenger may see for their own ride. Contact details stay internal. */
+function serializePassengerDriver(driver: PassengerDriverRow | null) {
+  if (!driver) return null;
+  return {
+    name: driver.name,
+    vehicle: driver.cabType,
+    capacity: driver.capacity,
+    plate: driver.plate,
+    rating: driver.rating,
+  };
+}
+
 export async function listPassengerCityRideBookings(passengerId: string) {
   const rows = await db.cityRideBooking.findMany({
     where: { passengerId },
     orderBy: { createdAt: "desc" },
     take: 50,
   });
-  return rows.map(serializeBooking);
+  const driverIds = [...new Set(rows.map((row) => row.driverId).filter((id): id is string => Boolean(id)))];
+  const drivers = driverIds.length
+    ? await db.driver.findMany({
+        where: { id: { in: driverIds } },
+        select: { id: true, name: true, cabType: true, capacity: true, plate: true, rating: true },
+      })
+    : [];
+  const driverById = new Map(drivers.map((driver) => [driver.id, driver]));
+  return rows.map((row) => ({
+    ...serializeBooking(row),
+    driver: row.driverId ? serializePassengerDriver(driverById.get(row.driverId) ?? null) : null,
+  }));
 }

@@ -39,12 +39,28 @@ describe("passenger map", () => {
     expect(mocks.route).not.toHaveBeenCalled();
   });
 
-  it("filters search matches to the coast and never caches passenger addresses", async () => {
-    const coastal = { ...hotel, id: "hotel" };
-    mocks.places.mockResolvedValue({ places: [coastal, { latitude: -1.28, longitude: 36.81, id: "inland" }] });
-    const result = await POST(request({ action: "places", query: "Coast hotel" }));
-    expect(await result.json()).toEqual({ places: [coastal] });
+  it("filters search matches to Kenya and never caches passenger addresses", async () => {
+    const coast = { ...hotel, id: "hotel" };
+    const nairobi = { latitude: -1.2864, longitude: 36.8172, id: "nairobi-cbd" };
+    const kampala = { latitude: 0.3476, longitude: 32.5825, id: "kampala" };
+    mocks.places.mockResolvedValue({ places: [coast, nairobi, kampala] });
+    const result = await POST(request({ action: "places", query: "Hotel" }));
+    expect(await result.json()).toEqual({ places: [coast, nairobi] });
     expect(result.headers.get("cache-control")).toBe("private, no-store");
+    // Search is biased to Kenya when the passenger does not share a position.
+    expect(mocks.places).toHaveBeenCalledWith({ query: "Hotel", latitude: 0.35, longitude: 37.9 });
+  });
+
+  it("routes anywhere in Kenya and rejects places outside the country", async () => {
+    const nairobi = { latitude: -1.2864, longitude: 36.8172 };
+    const jkia = { latitude: -1.3192, longitude: 36.9278 };
+    mocks.route.mockResolvedValue({ points: [], distanceMeters: 15000, durationSeconds: 1500 });
+    const inside = await POST(request({ action: "route", origin: nairobi, destination: jkia }));
+    expect(inside.status).toBe(200);
+    expect(mocks.route).toHaveBeenCalledWith(nairobi, jkia, false);
+    const outside = await POST(request({ action: "route", origin: nairobi, destination: { latitude: -1.2921, longitude: 36.8219 } }));
+    expect(outside.status).toBe(200);
+    expect((await POST(request({ action: "route", origin: nairobi, destination: { latitude: 0.3476, longitude: 32.5825 } }))).status).toBe(400);
   });
 
   it("rate-limits provider calls and returns only road preview data", async () => {

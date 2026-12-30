@@ -13,6 +13,7 @@ import { DriverError } from "@/lib/driver/errors";
 import { normalizePhone } from "@/lib/session";
 import { casUpdateMany, MPESA_MACHINE } from "@/lib/state-machines";
 import { postCityRideCollection } from "./ledger";
+import { lockCityRideRow } from "./row-lock";
 
 const IN_PROGRESS_STATUSES = ["pending", "stk_push_sent", "ambiguous"];
 
@@ -26,7 +27,7 @@ export async function confirmCityRidePayment(
   occurredAt = new Date(),
 ): Promise<boolean> {
   const result = await db.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT "id" FROM "CityRideBooking" WHERE "id" = ${bookingId} FOR UPDATE`;
+    await lockCityRideRow(tx, "CityRideBooking", bookingId);
     const booking = await tx.cityRideBooking.findUnique({ where: { id: bookingId } });
     if (!booking) return null;
     const mpesa = await tx.mpesaTransaction.findUnique({
@@ -86,7 +87,7 @@ export async function startCityRidePayment(input: {
     throw new DriverError(400, "INVALID_PHONE", "Enter a valid M-Pesa number (07XX or 2547XX).");
   }
   const attempt = await db.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT "id" FROM "CityRideBooking" WHERE "id" = ${input.bookingId} FOR UPDATE`;
+    await lockCityRideRow(tx, "CityRideBooking", input.bookingId);
     const booking = await tx.cityRideBooking.findFirst({
       where: { id: input.bookingId, passengerId: input.passengerId },
       select: { id: true, code: true, totalMinor: true, status: true, paymentStatus: true },

@@ -5,23 +5,16 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Anchor, Info } from "lucide-react";
+import { CircleUserRound, House, Info, Ticket } from "lucide-react";
 import { api, useMe, type Me } from "@/lib/client";
-import { ProfileChip, SignInLink } from "@/components/app/profile-chip";
+import { ProfileChip, SignInLink, initials } from "@/components/app/profile-chip";
+import { MireliMark } from "@/components/logo";
 import { cn } from "@/lib/utils";
 
-/** Rounded brand tile — the logo image itself, like the app icon. */
+/** Rounded brand tile — the official Mireli mark, like the app icon. */
 export function LogoTile({ size = "md" }: { size?: "sm" | "md" | "lg" }) {
-  const dims = size === "lg" ? "h-20 w-20 rounded-2xl" : size === "sm" ? "h-8 w-8 rounded-lg" : "h-10 w-10 rounded-xl";
-  return (
-    <div className={cn(dims, "relative shrink-0 select-none overflow-hidden bg-white shadow-sm")}>
-      <img
-        src="/mireli-logo.jpeg"
-        alt="Mi-Reli logo"
-        className="absolute left-1/2 top-0 h-[150%] max-w-none -translate-x-1/2"
-      />
-    </div>
-  );
+  const dims = size === "lg" ? "size-20 rounded-2xl" : size === "sm" ? "size-8 rounded-lg" : "size-10 rounded-xl";
+  return <MireliMark className={dims} />;
 }
 
 /**
@@ -29,7 +22,7 @@ export function LogoTile({ size = "md" }: { size?: "sm" | "md" | "lg" }) {
  * + Info button. Matches the original app chrome. No auth in the flow —
  * the platform starts a guest session silently on first visit.
  */
-export function SiteHeader({ subtitle = "Mombasa Terminus" }: { subtitle?: string }) {
+export function SiteHeader({ subtitle = "Passenger rides" }: { subtitle?: string }) {
   const [aboutOpen, setAboutOpen] = useState(false);
   const { me, refresh } = useMe();
   // Login is optional: the link appears only for guests who have not claimed
@@ -43,11 +36,11 @@ export function SiteHeader({ subtitle = "Mombasa Terminus" }: { subtitle?: strin
     >
       <div className="mx-auto flex w-full max-w-md items-center justify-between px-4 py-2.5 sm:max-w-2xl sm:px-6 lg:max-w-4xl xl:max-w-5xl">
         <div className="flex items-center gap-2.5">
-          <Link href="/" aria-label="Mi-Reli home">
+          <Link href="/" aria-label="Mireli home">
             <LogoTile />
           </Link>
           <div className="leading-tight">
-            <div className="text-base font-bold tracking-tight text-foreground">Mi-Reli</div>
+            <div className="text-base font-bold tracking-tight text-foreground">Mireli</div>
             <div className="-mt-0.5 text-[10px] tracking-wide text-muted-foreground">{subtitle}</div>
           </div>
         </div>
@@ -60,7 +53,7 @@ export function SiteHeader({ subtitle = "Mombasa Terminus" }: { subtitle?: strin
           <button
             onClick={() => setAboutOpen(true)}
             className="rounded-lg p-2 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-            aria-label="About Mi-Reli"
+            aria-label="About Mireli"
           >
             <Info className="h-4 w-4" />
           </button>
@@ -72,71 +65,85 @@ export function SiteHeader({ subtitle = "Mombasa Terminus" }: { subtitle?: strin
 }
 
 /**
- * Passenger nav — the signature pill switcher. Signed-in passengers get
- * Book / Airports / Account (rides + credits live in the account sheet);
- * guests keep Book / Airports / My rides / Credits.
+ * Passenger bottom navigation — the three places a passenger needs:
+ * Home (discover services), Trips (bookings) and Account. The account item
+ * opens the profile sheet once signed in; guests go straight to sign in.
  */
 export function SiteNav() {
   const pathname = usePathname();
   const { me, refresh } = useMe();
   const [accountOpen, setAccountOpen] = useState(false);
   const signedIn = !!me?.passenger && !me.passenger.isGuest;
+  const name = me?.passenger?.name || me?.session?.name || "";
+  const items = [
+    { href: "/", label: "Home", icon: House, active: pathname === "/" },
+    {
+      href: "/bookings",
+      label: "Trips",
+      icon: Ticket,
+      active: pathname === "/bookings" || pathname.startsWith("/bookings/"),
+    },
+  ];
+  const itemClass = (active: boolean) =>
+    cn(
+      "flex min-h-14 flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-2 py-1.5 text-center text-[11px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+      active ? "text-primary" : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground",
+    );
 
-  if (!signedIn) {
-    const guestItems = [
-      { href: "/", label: "Book", icon: Anchor, active: pathname === "/" },
-    ];
-    return (
-      <div className="mx-auto w-full max-w-md px-4 pb-2.5 sm:max-w-2xl sm:px-6 lg:max-w-4xl xl:max-w-5xl">
-        <nav aria-label="Passenger" className="grid grid-cols-1 gap-1 rounded-2xl bg-secondary/50 p-1 backdrop-blur-sm">
-          {guestItems.map((item) => (
+  return (
+    <>
+      <div
+        className="sticky bottom-0 z-30 mt-auto border-t border-border/70 bg-card/95 backdrop-blur-md supports-[backdrop-filter]:bg-card/80"
+        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+      >
+        <nav aria-label="Primary" className="mx-auto grid w-full max-w-md grid-cols-3 gap-1 px-3 py-1.5 sm:max-w-2xl sm:px-6 lg:max-w-4xl xl:max-w-5xl">
+          {items.map((item) => (
             <Link
               key={item.href}
               href={item.href}
               aria-current={item.active ? "page" : undefined}
-              className={cn(
-                "flex flex-col items-center justify-center gap-1 rounded-xl px-0.5 py-2 text-center text-[11px] font-semibold transition-all duration-200 sm:flex-row sm:gap-1.5 sm:text-xs",
-                item.active
-                  ? "mireli-pill-active"
-                  : "text-muted-foreground hover:bg-accent/10 hover:text-foreground",
-              )}
+              className={itemClass(item.active)}
             >
-              <item.icon className="h-4 w-4" /> {item.label}
+              <span
+                className={cn(
+                  "grid size-7 place-items-center rounded-full",
+                  item.active && "bg-secondary text-primary",
+                )}
+                aria-hidden
+              >
+                <item.icon className="size-[18px]" />
+              </span>
+              {item.label}
             </Link>
           ))}
+          {signedIn ? (
+            <button
+              type="button"
+              onClick={() => setAccountOpen(true)}
+              aria-haspopup="dialog"
+              aria-expanded={accountOpen}
+              className={cn(itemClass(accountOpen), "cursor-pointer")}
+            >
+              <span className="grid size-7 place-items-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground" aria-hidden>
+                {initials(name || "M")}
+              </span>
+              Account
+            </button>
+          ) : (
+            <Link href={`/login?next=${encodeURIComponent(pathname || "/")}`} className={itemClass(false)}>
+              <span className="grid size-7 place-items-center rounded-full" aria-hidden>
+                <CircleUserRound className="size-[18px]" />
+              </span>
+              Account
+            </Link>
+          )}
         </nav>
       </div>
-    );
-  }
 
-  const items = [
-    { href: "/", label: "Book", icon: Anchor, active: pathname === "/" },
-  ];
-
-  return (
-    <div className="mx-auto w-full max-w-md px-4 pb-2.5 sm:max-w-2xl sm:px-6 lg:max-w-4xl xl:max-w-5xl">
-      <nav aria-label="Passenger" className="grid grid-cols-1 gap-1 rounded-2xl bg-secondary/50 p-1 backdrop-blur-sm">
-        {items.map((item) => (
-          <Link
-            key={item.href}
-            href={item.href}
-            aria-current={item.active ? "page" : undefined}
-            className={cn(
-              "flex flex-col items-center justify-center gap-1 rounded-xl px-0.5 py-2 text-center text-[11px] font-semibold transition-all duration-200 sm:flex-row sm:gap-1.5 sm:text-xs",
-              item.active
-                ? "mireli-pill-active"
-                : "text-muted-foreground hover:bg-accent/10 hover:text-foreground",
-            )}
-          >
-            <item.icon className="h-4 w-4" /> {item.label}
-          </Link>
-        ))}
-      </nav>
-
-      {me && (
+      {me && signedIn && (
         <AccountSheetHost open={accountOpen} onOpenChange={setAccountOpen} me={me} onRefresh={refresh} />
       )}
-    </div>
+    </>
   );
 }
 
@@ -152,7 +159,7 @@ export function SiteFooter({ airportTransfers = false }: { airportTransfers?: bo
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
     >
       <div className="mx-auto w-full max-w-md px-4 py-2 text-center text-[10px] text-muted-foreground sm:max-w-2xl sm:px-6 lg:max-w-4xl xl:max-w-5xl">
-        {airportTransfers ? "Mi-Reli · Mombasa & Diani" : "Mi-Reli · Mombasa Terminus · availability is confirmed before checkout"}
+        {airportTransfers ? "Mireli · Kenya" : "Mireli · Kenya · availability is confirmed before checkout"}
         <div className="mt-1 flex items-center justify-center gap-3">
           <SupportEmailLink />
           <Link href="/terms" className="underline underline-offset-2">Terms</Link>
@@ -187,9 +194,10 @@ function AboutSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (v: b
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="bottom" className="max-h-[90vh] overflow-y-auto">
         <SheetHeader>
-          <SheetTitle className="text-xl">Mi-Reli — about</SheetTitle>
+          <SheetTitle className="text-xl">Mireli — about</SheetTitle>
           <SheetDescription>
-            Plan a ground ride from Mombasa Terminus. Approved stops, published train times, and
+            Mireli is open across Kenya — passengers can book from anywhere in the country and
+            drivers anywhere in Kenya can onboard. Approved stops, published train times, and
             current cab availability appear in the booking flow when service is open.
           </SheetDescription>
         </SheetHeader>

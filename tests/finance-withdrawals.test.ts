@@ -64,6 +64,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   store.__reset();
   vi.stubEnv("MPESA_LIVE_PAYOUTS_ENABLED", "true");
+  vi.stubEnv("MPESA_B2C_PRODUCT_APPROVED", "true");
   mocks.resolveDaraja.mockResolvedValue({ mode: "live", callbackBaseUrl: "https://mireli.example" });
   mocks.callbackUrls.mockReturnValue({
     b2cResult: "https://mireli.example/api/pay/mpesa/b2c/result?mireli_token=token",
@@ -204,6 +205,15 @@ describe("driver withdrawal lifecycle", () => {
       requestWithdrawal("driver-1", { amountMinor: 100_000, clientRequestId: "req-00000014" }),
     ).rejects.toMatchObject({ code: "LIVE_PAYOUTS_DISABLED" });
     expect(store.__withdrawals()).toHaveLength(0);
+  });
+
+  it("refuses to reserve funds until B2C is explicitly approved for the app", async () => {
+    vi.stubEnv("MPESA_B2C_PRODUCT_APPROVED", "false");
+    await expect(
+      requestWithdrawal("driver-1", { amountMinor: 100_000, clientRequestId: "req-00000022" }),
+    ).rejects.toMatchObject({ code: "B2C_NOT_APPROVED" });
+    expect(store.__withdrawals()).toHaveLength(0);
+    expect(store.__wallet().availableMinor).toBe(500_000);
   });
 
   it("rejects amounts that are not whole shillings", async () => {

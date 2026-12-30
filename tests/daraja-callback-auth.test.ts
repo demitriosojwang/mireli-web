@@ -134,6 +134,7 @@ describe("Daraja callback authorization", () => {
     vi.stubEnv("MPESA_SHORTCODE", "174379");
     vi.stubEnv("MPESA_PASSKEY", "test-passkey");
     vi.stubEnv("MPESA_B2C_SHORTCODE", "654321");
+    vi.stubEnv("MPESA_B2C_PRODUCT_APPROVED", "true");
     vi.stubEnv("MPESA_INITIATOR_NAME", "test-operator");
     vi.stubEnv("MPESA_SECURITY_CREDENTIAL", "test-security-credential");
     mocks.platformConfigFindUnique.mockResolvedValue(null);

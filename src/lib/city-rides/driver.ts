@@ -9,6 +9,7 @@ import { audit } from "@/lib/audit";
 import { DriverError, text } from "@/lib/driver/errors";
 import { evaluateDriverApplication } from "@/lib/driver/eligibility";
 import { postCityRideCompletion } from "./ledger";
+import { lockCityRideRow } from "./row-lock";
 
 type CityRideBookingRow = Prisma.CityRideBookingGetPayload<object>;
 
@@ -97,7 +98,7 @@ export async function driverCityRideCommand(driverId: string, bookingId: string,
     status = "in_progress";
   } else {
     await db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "CityRideBooking" WHERE "id" = ${bookingId} FOR UPDATE`;
+      await lockCityRideRow(tx, "CityRideBooking", bookingId);
       const booking = await tx.cityRideBooking.findUnique({ where: { id: bookingId } });
       if (!booking || booking.driverId !== driverId) throw stale();
       await postCityRideCompletion(tx, {

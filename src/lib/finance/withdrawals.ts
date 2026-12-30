@@ -107,6 +107,18 @@ async function resolvePayoutContext() {
     if (process.env.MPESA_LIVE_PAYOUTS_ENABLED !== "true") {
       throw new DriverError(503, "LIVE_PAYOUTS_DISABLED", "Live withdrawals are unavailable until Safaricom B2C provisioning and release approval are complete. Your balance is not affected.");
     }
+    // B2C was requested but is not independently verified as an approved
+    // product on the app. Never reserve a driver's funds until the owner has
+    // confirmed B2C approval and the dedicated payout initiator.
+    const approvedList = process.env.MPESA_APPROVED_PRODUCTS;
+    const b2cApproved =
+      process.env.MPESA_B2C_PRODUCT_APPROVED === "true" ||
+      (approvedList !== undefined &&
+        approvedList.trim() !== "" &&
+        approvedList.split(",").map((value) => value.trim().toLowerCase()).includes("b2c"));
+    if (!b2cApproved) {
+      throw new DriverError(503, "B2C_NOT_APPROVED", "Withdrawals are unavailable until the B2C product is approved and verified. Your balance is not affected.");
+    }
     if (!base.startsWith("https://")) {
       throw new DriverError(503, "PAYOUT_NOT_READY", "A verified HTTPS payout callback is required before withdrawals can open.");
     }

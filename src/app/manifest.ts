@@ -7,16 +7,16 @@ import type { MetadataRoute } from "next";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/",
-    name: "Mi-Reli — SGR ride booking from Mombasa Terminus",
-    short_name: "Mi-Reli",
+    name: "Mireli — Rides, SGR transfers and airport rides across Kenya",
+    short_name: "Mireli",
     description:
-      "Plan a ground ride from Mombasa Terminus with Mi-Reli. Approved stops, published train times, fares, and cab availability appear in the booking flow when service is open.",
+      "Book SGR transfers, airport rides and city rides with Mireli anywhere in Kenya. Upfront prices, M-Pesa payment and verified drivers, countrywide.",
     start_url: "/",
     scope: "/",
     display: "standalone",
     orientation: "portrait",
-    background_color: "#1d2438",
-    theme_color: "#26304a",
+    background_color: "#eff3ee",
+    theme_color: "#164d3e",
     categories: ["travel", "navigation"],
     icons: [
       { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },

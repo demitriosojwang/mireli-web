@@ -132,7 +132,7 @@ export async function sendOnboardingWelcomeEmail(input:{email:string;driverName?
       subject: "You're approved — welcome to Mireli Driver",
       textContent:
         `Hi ${firstName},\n\n` +
-        `Your Mireli driver account has been approved. You can now sign in to the Mireli Driver app and accept Mombasa SGR transfers.\n\n` +
+        `Your Mireli driver account has been approved. You can now sign in to the Mireli Driver app and start accepting rides anywhere in Kenya.\n\n` +
         `We are genuinely glad to have you with us, and we hope to keep working together for a long time.\n\n` +
         `If anything about your account, documents or payouts needs attention, reply to this email or write to ${supportEmail}.\n\n` +
         `— The Mireli Driver team`,
@@ -140,12 +140,12 @@ export async function sendOnboardingWelcomeEmail(input:{email:string;driverName?
         headerHtml: mireliEmailHeader("You're approved — welcome aboard"),
         bodyHtml:
           `<p style="margin:0 0 12px;font-size:15px">Hi ${escapeText(firstName)},</p>` +
-          `<p style="margin:0 0 12px;font-size:15px;line-height:1.55">Your driver account is approved. You can sign in to the Mireli Driver app and start accepting <strong>Mombasa SGR transfers</strong>.</p>` +
+          `<p style="margin:0 0 12px;font-size:15px;line-height:1.55">Your driver account is approved. You can sign in to the Mireli Driver app and start accepting <strong>rides anywhere in Kenya</strong>.</p>` +
           mireliCodeBlock("Account status", "APPROVED") +
           `<p style="margin:0 0 12px;font-size:15px;line-height:1.55">We are genuinely glad to have you with us, and we hope to keep working together for a long time.</p>` +
           `<p style="margin:0 0 4px;font-size:15px;line-height:1.55">If anything about your account, documents or payouts needs attention, just reply to this email.</p>` +
           `<p style="margin:16px 0 0;color:#64748b;font-size:13px">${mireliSupportLine(supportEmail)}</p>`,
-        footerNote: "Mireli Driver · part of the Mi-Reli network · Mombasa SGR transfers",
+        footerNote: "Mireli Driver · part of the Mireli network · Kenya",
       }),
       tags: ["driver-onboarding"],
     });

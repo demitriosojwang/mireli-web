@@ -1,3 +1,5 @@
+import { isKenyaCoordinate } from "@/lib/kenya";
+
 export type OffstageStage = {
   id: string;
   routeId: string;
@@ -11,13 +13,6 @@ export type OffstageStage = {
 
 export type GeoLocation = { latitude: number; longitude: number };
 
-const MOMBASA_COAST_BOUNDS = {
-  minLat: -4.6,
-  maxLat: -3.0,
-  minLng: 39.2,
-  maxLng: 40.5,
-} as const;
-
 /** Map pins may sit slightly beside a road centerline while still being on route. */
 export const OFFSTAGE_ROUTE_CORRIDOR_METERS = 500;
 
@@ -29,11 +24,15 @@ export const OFFSTAGE_ROUTE_CORRIDOR_METERS = 500;
 export const OFFSTAGE_MAX_ROAD_DISTANCE_METERS = 20_000;
 export const OFFSTAGE_LONG_DETOUR_METERS = 8_000;
 
-export function isMombasaCoastLocation(location: GeoLocation): boolean {
-  return isValidGeoLocation(location) &&
-    location.latitude >= MOMBASA_COAST_BOUNDS.minLat && location.latitude <= MOMBASA_COAST_BOUNDS.maxLat &&
-    location.longitude >= MOMBASA_COAST_BOUNDS.minLng && location.longitude <= MOMBASA_COAST_BOUNDS.maxLng;
+/** Service-area gate for SGR address hails — anywhere in Kenya, because feeder
+ *  routes are anchored at both Mombasa Terminus and Nairobi Terminus. The
+ *  historical name is kept so existing callers and tests keep working. */
+export function isKenyaServiceLocation(location: GeoLocation): boolean {
+  return isValidGeoLocation(location) && isKenyaCoordinate(location.latitude, location.longitude);
 }
+
+/** @deprecated Use {@link isKenyaServiceLocation}. */
+export const isMombasaCoastLocation = isKenyaServiceLocation;
 
 /** Validate coordinate shape without restricting a charter destination to one city. */
 export function isValidGeoLocation(location: GeoLocation): boolean {

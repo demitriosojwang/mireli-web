@@ -39,6 +39,7 @@ export type CityRideSimulation = {
     transactions: FakeMpesa[];
     journals: FakeJournal[];
     driver: FakeDriver;
+    wallet: { driverId: string; availableMinor: number; reservedMinor: number; version: number } | null;
     counter: number;
   };
   addTransaction(overrides?: Partial<FakeMpesa>): FakeMpesa;
@@ -93,6 +94,7 @@ export function createCityRideSimulationDb(): CityRideSimulation {
     transactions: [],
     journals: [],
     driver: { id: "driver-sim", status: "active", application: { status: "approved", policyVersion: "", documents: [] } },
+    wallet: null,
     counter: 0,
   };
 
@@ -205,6 +207,26 @@ export function createCityRideSimulationDb(): CityRideSimulation {
     driver: {
       findUniqueOrThrow: async () => ({ ...state.driver }),
     },
+    driverWallet: {
+      upsert: async (args: {
+        where: { driverId: string };
+        create?: { availableMinor?: number };
+        update?: { availableMinor?: { increment?: number }; version?: { increment?: number } };
+      }) => {
+        if (!state.wallet || state.wallet.driverId !== args.where.driverId) {
+          state.wallet = {
+            driverId: args.where.driverId,
+            availableMinor: args.create?.availableMinor ?? 0,
+            reservedMinor: 0,
+            version: 0,
+          };
+        } else if (args.update?.availableMinor?.increment) {
+          state.wallet.availableMinor += args.update.availableMinor.increment;
+          state.wallet.version += args.update?.version?.increment ?? 0;
+        }
+        return { ...state.wallet };
+      },
+    },
   };
   Object.assign(db, tx);
   (db as { $transaction: unknown }).$transaction = async (work: (client: typeof tx) => unknown) => work(tx);
@@ -256,6 +278,7 @@ export function createCityRideSimulationDb(): CityRideSimulation {
         ...row,
       }));
       state.journals = [];
+      state.wallet = null;
       state.driver = {
         id: "driver-sim",
         status: "active",

@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import { usesRowLocks } from "@/lib/city-rides/row-lock";
 
 const ACTIVE_BOOKING_STATUSES = ["awaiting_payment", "confirmed", "boarded"];
 const C2B_REFERENCE_PREFIX = "c2b-";
@@ -49,8 +50,10 @@ export async function expireUnpaidBookingReservations(now = new Date()): Promise
     const result = await db.$transaction(async (tx) => {
       // Match allocation's trip-then-booking lock order so the cached seat
       // count cannot race with a new reservation.
-      await tx.$queryRaw`SELECT "id" FROM "Trip" WHERE "id" = ${candidate.reservationTripId} FOR UPDATE`;
-      await tx.$queryRaw`SELECT "id" FROM "Booking" WHERE "id" = ${candidate.id} FOR UPDATE`;
+      if (usesRowLocks()) {
+        await tx.$queryRaw`SELECT "id" FROM "Trip" WHERE "id" = ${candidate.reservationTripId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT "id" FROM "Booking" WHERE "id" = ${candidate.id} FOR UPDATE`;
+      }
       const booking = await tx.booking.findUnique({
         where: { id: candidate.id },
         select: {

@@ -127,7 +127,7 @@ INSERT INTO "ServiceCatalogueEntry"
 VALUES
     ('sgr', 'Mireli SGR', 'Existing train-anchored SGR transfers and shared stage rides.', 1, true, 'approved', '["Mombasa","Likoni","Nyali","Bamburi","Shanzu","Mtwapa","Diani"]'),
     ('airport', 'Mireli Airport', 'Existing private airport transfers and airport shuttle slots.', 1, true, 'approved', '["Mombasa","Likoni","Nyali","Bamburi","Shanzu","Mtwapa","Diani"]'),
-    ('ride', 'Mireli Ride', 'Immediate point-to-point city rides priced per kilometre with a minimum fare.', 2, false, 'draft', '[]'),
+    ('ride', 'Mireli Ride', 'Immediate point-to-point city rides with one upfront price shown before you pay.', 2, false, 'draft', '[]'),
     ('reserve', 'Mireli Reserve', 'Scheduled private rides, advance reservations, guest and return bookings.', 2, false, 'draft', '[]'),
     ('hire', 'Mireli Hire', 'Hourly and full-day chauffeured vehicles with included hours, kilometres and excess charges.', 2, false, 'draft', '[]'),
     ('shuttle', 'Mireli Shuttle', 'Scheduled shared vehicle routes sold per seat with stops, capacity and occupancy.', 3, false, 'draft', '[]'),

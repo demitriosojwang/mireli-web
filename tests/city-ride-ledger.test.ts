@@ -36,6 +36,9 @@ function fakeTx(updateCount = 1) {
     cityRideBooking: {
       updateMany: vi.fn(async () => ({ count: updateCount })),
     },
+    driverWallet: {
+      upsert: vi.fn(async () => ({})),
+    },
   };
   return { tx, journals };
 }
@@ -95,6 +98,21 @@ describe("City Ride booking-linked ledger", () => {
     expect(tx.cityRideBooking.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: "completed", driverId: "driver-1" }),
     }));
+    // Completion materializes the driver wallet from the same transaction.
+    expect(tx.driverWallet.upsert).toHaveBeenCalledWith({
+      where: { driverId: "driver-1" },
+      create: { driverId: "driver-1", availableMinor: 70_000 },
+      update: { availableMinor: { increment: 70_000 }, version: { increment: 1 } },
+    });
+  });
+
+  it("never moves the driver wallet on a duplicated completion journal", async () => {
+    const { tx } = fakeTx();
+    const paid = { ...booking, status: "confirmed", paymentStatus: "paid" };
+    await postCityRideCompletion(tx as never, { booking: paid, driverId: "driver-1" });
+    // Second call sees the existing idempotent journal and must not credit again.
+    await postCityRideCompletion(tx as never, { booking: paid, driverId: "driver-1" });
+    expect(tx.driverWallet.upsert).toHaveBeenCalledTimes(1);
   });
 
   it("refuses to complete an unpaid ride or post mismatched figures", async () => {

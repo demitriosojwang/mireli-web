@@ -268,7 +268,7 @@ export default function AdminLoginPage() {
         </div>
       </div>
 
-      <div className="px-6 py-4 text-center text-[10px] text-muted-foreground">Mi-Reli · Mombasa Terminus · Kenya Coast</div>
+      <div className="px-6 py-4 text-center text-[10px] text-muted-foreground">Mireli · Kenya</div>
     </div>
   );
 }

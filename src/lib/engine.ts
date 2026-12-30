@@ -5,6 +5,8 @@ import { audit } from "@/lib/audit";
 import { nairobiDate, nairobiDayRange, nairobiEventAt, nairobiTrainArrivalAt, nairobiWeekday } from "@/lib/nairobi-time";
 import { isLocalDemoEnabled } from "@/lib/runtime-mode";
 import { airportConflict, SGR_SERVICES } from "@/lib/ride-service";
+import { terminusForRoute, trainDepartsAtTerminus, trainsForTerminus } from "@/lib/sgr-terminus";
+import { usesRowLocks } from "@/lib/city-rides/row-lock";
 
 /**
  * The ops engine — everything here runs automatically so the admin's role
@@ -56,7 +58,8 @@ async function createScheduledTrip(params: {
   for (const driverId of params.driverIds) {
     const result = await db.$transaction(async (tx) => {
       // The lock returns PostgreSQL void. Execute it without decoding a result row.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${slotKey}))`;
+      // SQLite (local preview) serializes writers itself, so skip it there.
+      if (usesRowLocks()) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${slotKey}))`;
       const existingSlot = await tx.trip.findFirst({
         where: {
           routeId: params.routeId,
@@ -68,7 +71,7 @@ async function createScheduledTrip(params: {
       });
       if (existingSlot) return "exists" as const;
 
-      await tx.$queryRaw`SELECT "id" FROM "Driver" WHERE "id" = ${driverId} FOR UPDATE`;
+      if (usesRowLocks()) await tx.$queryRaw`SELECT "id" FROM "Driver" WHERE "id" = ${driverId} FOR UPDATE`;
       const driver = await tx.driver.findUnique({
         where: { id: driverId, rideService: { in: SGR_SERVICES } },
         include: { application: { include: { documents: { where: { state: { not: "replaced" } } } } } },
@@ -142,19 +145,23 @@ export async function ensureTrips(): Promise<number> {
   };
 
   // Include the previous origin day when a next-day arrival can still create
-  // a future Mombasa feeder departure today (for example, the 03:55 arrival).
+  // a future feeder departure today (for example, the 03:55 arrival).
   const firstDayOffset = Math.min(0, ...trains.map((train) => -train.destDayOffset));
   for (let dayOffset = firstDayOffset; dayOffset <= cfg.tripHorizonDays; dayOffset++) {
     for (const train of trains) {
       const serviceDate = nairobiDate(dayAt(now, dayOffset, train.originTime));
       if (!train.serviceDays.includes(nairobiWeekday(serviceDate))) continue;
 
-      if (train.direction === "MBA_TO_NBO") {
-        // Departure event at MTM → every stage's cab pulls out exactly 2h
-        // before the train leaves, regardless of route length.
-        const trainDep = dayAt(now, dayOffset, train.originTime);
-        const dep = new Date(trainDep.getTime() - CAB_LEAD_MINUTES * 60 * 1000);
-        for (const route of routes) {
+      for (const route of routes) {
+        // Coast routes are anchored to Mombasa Terminus events; Nairobi routes
+        // are anchored to Nairobi Terminus events, so drivers are dispatched on
+        // whichever side the passenger arrives or departs.
+        const terminus = terminusForRoute(route);
+        if (trainDepartsAtTerminus(terminus, train.direction)) {
+          // Departure event at this route's terminus → every stage's cab pulls
+          // out exactly 2h before the train leaves, regardless of route length.
+          const trainDep = dayAt(now, dayOffset, train.originTime);
+          const dep = new Date(trainDep.getTime() - CAB_LEAD_MINUTES * 60 * 1000);
           if (dep.getTime() < now.getTime() - 30 * 60 * 1000) continue; // skip stale slots
           const wasCreated = await createScheduledTrip({
             routeId: route.id,
@@ -168,14 +175,12 @@ export async function ensureTrips(): Promise<number> {
             created++;
             rr = (rr + 1) % drivers.length;
           }
-        }
-      } else {
-        // Arrival event at MTM → meet-and-drop shuttles leave after the buffer.
-        // Anchored on the arrival calendar day (night train's 03:55 arrival
-        // belongs to the train that left NTM 22:00 the previous evening).
-        const trainArr = nairobiTrainArrivalAt(now, dayOffset, train.destDayOffset, train.destTime);
-        const dep = new Date(trainArr.getTime() + cfg.trainMeetBufferMinutes * 60 * 1000);
-        for (const route of routes) {
+        } else {
+          // Arrival event at this route's terminus → meet-and-drop shuttles
+          // leave after the buffer. Anchored on the arrival calendar day (the
+          // night train's 03:55 arrival belongs to the previous evening's train).
+          const trainArr = nairobiTrainArrivalAt(now, dayOffset, train.destDayOffset, train.destTime);
+          const dep = new Date(trainArr.getTime() + cfg.trainMeetBufferMinutes * 60 * 1000);
           if (dep.getTime() < now.getTime() - 30 * 60 * 1000) continue;
           const exists = await db.trip.findFirst({
             where: { routeId: route.id, direction: "FROM_TERMINUS", trainId: train.id, departureAt: dep },
@@ -183,7 +188,8 @@ export async function ensureTrips(): Promise<number> {
           if (exists) continue;
           // Pair the return cab with the driver who ran the outbound for the
           // same-named train within the last 24h (e.g. 08:00 departure ↔ 14:00 arrival).
-          const pairedDepTrain = trains.find((t) => t.direction === "MBA_TO_NBO" && t.name === train.name);
+          const pairedDepDirection = trainsForTerminus(terminus, "TO_TERMINUS");
+          const pairedDepTrain = trains.find((t) => t.direction === pairedDepDirection && t.name === train.name);
           let preferredDriverId: string | null = null;
           if (pairedDepTrain) {
             const outbound = await db.trip.findFirst({
@@ -231,7 +237,7 @@ export async function releaseUnpaidBookingReservation(
   tripId: string,
 ): Promise<boolean> {
   return db.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT "id" FROM "Trip" WHERE "id" = ${tripId} FOR UPDATE`;
+    if (usesRowLocks()) await tx.$queryRaw`SELECT "id" FROM "Trip" WHERE "id" = ${tripId} FOR UPDATE`;
     const removed = await tx.booking.deleteMany({
       where: { id: bookingId, reservationTripId: tripId, status: "awaiting_payment" },
     });
@@ -302,10 +308,12 @@ export async function allocateBooking(params: {
     // instead of trusting bookedSeats: older cancellations did not decrement
     // that cached counter.
     const reservation = await db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "Driver" WHERE "id" = ${t.driverId} FOR UPDATE`;
-      await tx.$queryRaw`SELECT "id" FROM "Trip" WHERE "id" = ${t.id} FOR UPDATE`;
-      if (t.trainId && !t.shuttleSlotId) {
-        await tx.$queryRaw`SELECT "id" FROM "Train" WHERE "id" = ${t.trainId} FOR SHARE`;
+      if (usesRowLocks()) {
+        await tx.$queryRaw`SELECT "id" FROM "Driver" WHERE "id" = ${t.driverId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT "id" FROM "Trip" WHERE "id" = ${t.id} FOR UPDATE`;
+        if (t.trainId && !t.shuttleSlotId) {
+          await tx.$queryRaw`SELECT "id" FROM "Train" WHERE "id" = ${t.trainId} FOR SHARE`;
+        }
       }
       const current = await tx.trip.findUnique({
         where: { id: t.id },
@@ -389,7 +397,7 @@ export async function allocateBooking(params: {
       if (!(isLocalDemoEnabled() || evaluateDriverApplication(driver.application, driver.status).eligible)) continue;
       if (!params.charter && params.seats > driver.capacity) continue;
       const extraTripId = await db.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT "id" FROM "Driver" WHERE "id" = ${driver.id} FOR UPDATE`;
+        if (usesRowLocks()) await tx.$queryRaw`SELECT "id" FROM "Driver" WHERE "id" = ${driver.id} FOR UPDATE`;
         const currentDriver = await tx.driver.findUnique({ where: { id: driver.id }, select: { rideService: true } });
         if (!currentDriver || !SGR_SERVICES.includes(currentDriver.rideService)) return null;
         const alreadyAssigned = await tx.trip.findFirst({

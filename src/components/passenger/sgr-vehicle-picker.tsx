@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import Image from "next/image";
 import { ArrowRight, ChevronDown, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { VehicleOptionCard } from "@/components/passenger/vehicle-option-card";
 import { ksh } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { VehicleCategory } from "@/lib/vehicle-types";
@@ -34,52 +34,24 @@ function VehicleRow({ choice, selected, onSelect, estimate }: {
 }) {
   const available = choice.fare !== null;
   return (
-    <button
-      type="button"
+    <VehicleOptionCard
+      category={choice.category}
+      name={choice.cabType}
+      selected={Boolean(selected)}
       disabled={!available}
-      aria-pressed={available ? Boolean(selected) : undefined}
-      onClick={onSelect}
-      className={cn(
-        "relative grid min-h-[5.75rem] w-full grid-cols-[clamp(3.35rem,19vw,5.75rem)_minmax(0,1fr)_auto] items-center gap-2 rounded-xl border-2 border-transparent px-1.5 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#087469] motion-reduce:transition-none sm:gap-3 sm:px-2.5",
-        selected && available ? "border-[#087469] bg-[#087469]/5" : "enabled:hover:bg-slate-50",
-        !selected && "after:pointer-events-none after:absolute after:inset-x-2 after:bottom-[-2px] after:left-[23%] after:h-px after:bg-border/70",
-      )}
-    >
-      <Image
-        src={`/vehicles/${choice.category}.webp`}
-        alt=""
-        width={192}
-        height={132}
-        className={cn("h-auto w-full object-contain", !available && "opacity-55 grayscale")}
-      />
-      <span className="min-w-0">
-        <span className="block break-words text-base font-semibold leading-tight sm:text-lg">{choice.cabType}</span>
-        <span className="mt-1 block text-xs leading-snug text-muted-foreground">
-          {available
-            ? choice.unit === "seat"
-              ? `${choice.seatsLeft} left · ${choice.capacity} seats`
-              : choice.singlePassenger ? "1 passenger" : `Up to ${choice.capacity} passengers`
-            : "Unavailable"}
-        </span>
-        {available && <span className="block text-xs leading-snug text-muted-foreground">{choice.unit === "seat" ? "Shared ride" : "Private ride"}</span>}
-      </span>
-      {available && (
-        <span className="whitespace-nowrap text-right">
-          {!estimate && choice.from && <span className="block text-xs text-muted-foreground">From</span>}
-          {estimate ? (
-            <>
-              <span className="block text-sm font-semibold leading-tight">Address quote</span>
-              <span className="block text-xs text-muted-foreground">shown before payment</span>
-            </>
-          ) : (
-            <>
-              <span className="block text-base font-bold leading-tight tabular-nums sm:text-lg">{ksh(choice.fare)}</span>
-              <span className="block text-xs text-muted-foreground">per {choice.unit}</span>
-            </>
-          )}
-        </span>
-      )}
-    </button>
+      onSelect={onSelect}
+      divider={!selected}
+      meta={available
+        ? choice.unit === "seat"
+          ? `${choice.seatsLeft} left · ${choice.capacity} seats`
+          : choice.singlePassenger ? "1 passenger" : `Up to ${choice.capacity} passengers`
+        : "Unavailable"}
+      detail={available ? (choice.unit === "seat" ? "Shared ride" : "Private ride") : undefined}
+      price={!estimate && available ? ksh(choice.fare) : undefined}
+      pricePrefix={!estimate && available && choice.from ? "From" : undefined}
+      priceNote={!estimate && available ? `per ${choice.unit}` : undefined}
+      estimate={estimate && available ? { title: "Address quote", detail: "shown before payment" } : undefined}
+    />
   );
 }
 

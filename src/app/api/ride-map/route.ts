@@ -3,15 +3,9 @@ import { db } from "@/lib/db";
 import { getPassengerSession } from "@/lib/session";
 import { amazonLocationConfigured, calculateAmazonDriverRoute, searchDriverDestinations } from "@/lib/driver/amazon-location";
 import { DriverError } from "@/lib/driver/errors";
-
-type Coordinate = { latitude: number; longitude: number };
-
-function isCoastalLocation(value: unknown): value is Coordinate {
-  if (!value || typeof value !== "object" || !("latitude" in value) || !("longitude" in value)) return false;
-  const { latitude, longitude } = value;
-  return typeof latitude === "number" && latitude >= -4.8 && latitude <= -1.8 &&
-    typeof longitude === "number" && longitude >= 38.7 && longitude <= 41.5;
-}
+import { demoPlaceSearch, demoRoadRoute } from "@/lib/ride-map-demo";
+import { KENYA_MAP_CENTRE, isKenyaLocation } from "@/lib/kenya";
+import { isLocalDemoEnabled } from "@/lib/runtime-mode";
 
 function response(value: object, status = 200) {
   return Response.json(value, { status, headers: { "Cache-Control": "private, no-store" } });
@@ -45,24 +39,38 @@ export async function POST(request: Request) {
     }
     const body: unknown = await request.json().catch(() => null);
     if (!body || typeof body !== "object" || !("action" in body)) return response({ error: "Invalid map request." }, 400);
-    if (!amazonLocationConfigured()) return response({ error: "Map lookup is temporarily unavailable." }, 503);
+    const providerConfigured = amazonLocationConfigured();
+    // Local preview can still exercise search and routing with the simulated
+    // Kenyan places below; every real deployment requires Amazon Location.
+    if (!providerConfigured && !isLocalDemoEnabled()) {
+      return response({ error: "Map lookup is temporarily unavailable." }, 503);
+    }
 
     if (body.action === "places" && "query" in body && typeof body.query === "string") {
       const query = body.query.trim();
       if (query.length < 3 || query.length > 120) return response({ error: "Enter an address or landmark name." }, 400);
       if (!await takeMapRequest(passenger.id)) return response({ error: "Wait a moment before searching again." }, 429);
-      const result = await searchDriverDestinations({ query, latitude: -4.04, longitude: 39.66 });
-      return response({ places: result.places.filter(isCoastalLocation) });
+      // Bias results towards the passenger's position when they share one in
+      // Kenya; otherwise search around central Kenya for countrywide matches.
+      const bias = isKenyaLocation(body)
+        ? { latitude: body.latitude, longitude: body.longitude }
+        : KENYA_MAP_CENTRE;
+      const result = providerConfigured
+        ? await searchDriverDestinations({ query, latitude: bias.latitude, longitude: bias.longitude })
+        : { places: demoPlaceSearch(query) };
+      return response({ places: result.places.filter(isKenyaLocation) });
     }
 
     if (body.action === "route" && "origin" in body && "destination" in body &&
-        isCoastalLocation(body.origin) && isCoastalLocation(body.destination)) {
+        isKenyaLocation(body.origin) && isKenyaLocation(body.destination)) {
       if (!await takeMapRequest(passenger.id)) return response({ error: "Wait a moment before requesting another route." }, 429);
-      const { points, distanceMeters, durationSeconds } = await calculateAmazonDriverRoute(body.origin, body.destination, false);
+      const { points, distanceMeters, durationSeconds } = providerConfigured
+        ? await calculateAmazonDriverRoute(body.origin, body.destination, false)
+        : demoRoadRoute(body.origin, body.destination);
       return response({ points, distanceMeters, durationSeconds });
     }
 
-    return response({ error: "Choose a pickup and drop-off on the Kenya coast." }, 400);
+    return response({ error: "Choose a pickup and drop-off in Kenya." }, 400);
   } catch (error) {
     if (error instanceof DriverError) return response({ error: error.message }, error.status);
     return response({ error: "Map lookup is temporarily unavailable." }, 503);

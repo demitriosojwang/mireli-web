@@ -44,80 +44,76 @@
 }
 
 :root {
-  --radius: 0.875rem;
-  /* Mi-Reli — Kenya coast palette
-     Navy = Indian Ocean depth, trust, infrastructure
-     Orange = sunset over Mombasa, warmth, energy, movement
-     Cream = sand, soft backdrop that lets the brand colors pop */
-  --background: oklch(0.98 0.008 75);       /* warm cream (sand) */
-  --foreground: oklch(0.18 0.04 260);        /* deep navy text */
-  --card: oklch(1 0.004 250);                /* pure white card */
-  --card-foreground: oklch(0.18 0.04 260);
-  --popover: oklch(1 0.004 250);
-  --popover-foreground: oklch(0.18 0.04 260);
-  /* Navy — rich, deep, slightly cooler than before */
-  --primary: oklch(0.28 0.07 258);
-  --primary-foreground: oklch(0.99 0.005 75);
-  /* Soft navy-tinted cream for secondary surfaces */
-  --secondary: oklch(0.94 0.018 75);
-  --secondary-foreground: oklch(0.28 0.07 258);
-  --muted: oklch(0.95 0.015 75);
-  --muted-foreground: oklch(0.44 0.028 258);
-  /* Sunset orange — vibrant but not neon */
-  --accent: oklch(0.67 0.19 42);
-  --accent-foreground: oklch(0.99 0.005 75);
-  --destructive: oklch(0.56 0.24 27);
-  --border: oklch(0.90 0.015 75);
-  --input: oklch(0.93 0.012 75);
-  --ring: oklch(0.67 0.19 42);
-  /* Status / chart colors — all harmonized with navy+orange base */
-  --chart-1: oklch(0.28 0.07 258);   /* navy */
-  --chart-2: oklch(0.67 0.19 42);    /* sunset orange */
-  --chart-3: oklch(0.60 0.13 165);   /* coastal palm green */
-  --chart-4: oklch(0.52 0.16 285);   /* twilight purple */
-  --chart-5: oklch(0.62 0.12 195);   /* ocean teal */
-  --sidebar: oklch(0.97 0.008 75);
-  --sidebar-foreground: oklch(0.18 0.04 260);
-  --sidebar-primary: oklch(0.28 0.07 258);
-  --sidebar-primary-foreground: oklch(0.99 0.005 75);
-  --sidebar-accent: oklch(0.94 0.018 75);
-  --sidebar-accent-foreground: oklch(0.28 0.07 258);
-  --sidebar-border: oklch(0.90 0.015 75);
-  --sidebar-ring: oklch(0.67 0.19 42);
+  --radius: 1rem;
+  /* Mi-Reli — original evergreen / warm white identity
+     Evergreen = trust, the coast's green canopy, one clear primary action
+     Warm white = calm, breathable canvas so routes and prices stay legible
+     Deep evergreen = plan-ahead cards, live status and quiet emphasis */
+  --background: oklch(0.960 0.008 139.4);       /* warm white #eff3ee */
+  --foreground: oklch(0.280 0.031 171.6);       /* evergreen ink #182e27 */
+  --card: oklch(1 0 0);                         /* pure white card */
+  --card-foreground: oklch(0.280 0.031 171.6);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.280 0.031 171.6);
+  --primary: oklch(0.463 0.096 160.9);          /* Mireli evergreen #146947 */
+  --primary-foreground: oklch(0.985 0.004 150);
+  --secondary: oklch(0.952 0.014 155.6);        /* soft mint #e8f2eb */
+  --secondary-foreground: oklch(0.380 0.063 171.4); /* deep evergreen #164d3e */
+  --muted: oklch(0.968 0.009 134.9);            /* pale mint #f2f6f0 */
+  --muted-foreground: oklch(0.563 0.043 173.3); /* sage grey #5b7e73 */
+  --accent: oklch(0.463 0.096 160.9);           /* evergreen highlight */
+  --accent-foreground: oklch(0.985 0.004 150);
+  --destructive: oklch(0.56 0.22 27);
+  --border: oklch(0.912 0.015 151.8);           /* #dbe5dd */
+  --input: oklch(0.912 0.015 151.8);
+  --ring: oklch(0.463 0.096 160.9);
+  --chart-1: oklch(0.463 0.096 160.9);   /* evergreen */
+  --chart-2: oklch(0.380 0.063 171.4);   /* deep evergreen */
+  --chart-3: oklch(0.891 0.031 168.3);   /* coastal water */
+  --chart-4: oklch(0.62 0.12 195);       /* ocean teal */
+  --chart-5: oklch(0.72 0.12 85);        /* sand highlight */
+  --sidebar: oklch(0.985 0.004 150);
+  --sidebar-foreground: oklch(0.280 0.031 171.6);
+  --sidebar-primary: oklch(0.463 0.096 160.9);
+  --sidebar-primary-foreground: oklch(0.985 0.004 150);
+  --sidebar-accent: oklch(0.952 0.014 155.6);
+  --sidebar-accent-foreground: oklch(0.380 0.063 171.4);
+  --sidebar-border: oklch(0.912 0.015 151.8);
+  --sidebar-ring: oklch(0.463 0.096 160.9);
 }
 
 .dark {
-  --background: oklch(0.15 0.025 258);
-  --foreground: oklch(0.97 0.008 75);
-  --card: oklch(0.20 0.03 258);
-  --card-foreground: oklch(0.97 0.008 75);
-  --popover: oklch(0.20 0.03 258);
-  --popover-foreground: oklch(0.97 0.008 75);
-  --primary: oklch(0.67 0.19 42);
-  --primary-foreground: oklch(0.15 0.025 258);
-  --secondary: oklch(0.27 0.035 258);
-  --secondary-foreground: oklch(0.97 0.008 75);
-  --muted: oklch(0.27 0.035 258);
-  --muted-foreground: oklch(0.72 0.018 75);
-  --accent: oklch(0.67 0.19 42);
-  --accent-foreground: oklch(0.15 0.025 258);
+  --background: oklch(0.20 0.020 170);
+  --foreground: oklch(0.96 0.008 140);
+  --card: oklch(0.248 0.022 170);
+  --card-foreground: oklch(0.96 0.008 140);
+  --popover: oklch(0.248 0.022 170);
+  --popover-foreground: oklch(0.96 0.008 140);
+  --primary: oklch(0.70 0.10 160);
+  --primary-foreground: oklch(0.17 0.02 170);
+  --secondary: oklch(0.30 0.024 170);
+  --secondary-foreground: oklch(0.96 0.008 140);
+  --muted: oklch(0.30 0.024 170);
+  --muted-foreground: oklch(0.76 0.022 155);
+  --accent: oklch(0.70 0.10 160);
+  --accent-foreground: oklch(0.17 0.02 170);
   --destructive: oklch(0.65 0.22 25);
   --border: oklch(1 0 0 / 12%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.67 0.19 42);
-  --chart-1: oklch(0.67 0.19 42);
-  --chart-2: oklch(0.60 0.13 165);
-  --chart-3: oklch(0.72 0.14 75);
-  --chart-4: oklch(0.65 0.18 285);
-  --chart-5: oklch(0.65 0.12 195);
-  --sidebar: oklch(0.20 0.03 258);
-  --sidebar-foreground: oklch(0.97 0.008 75);
-  --sidebar-primary: oklch(0.67 0.19 42);
-  --sidebar-primary-foreground: oklch(0.15 0.025 258);
-  --sidebar-accent: oklch(0.32 0.035 258);
-  --sidebar-accent-foreground: oklch(0.97 0.008 75);
+  --ring: oklch(0.70 0.10 160);
+  --chart-1: oklch(0.70 0.10 160);
+  --chart-2: oklch(0.891 0.031 168.3);
+  --chart-3: oklch(0.62 0.12 195);
+  --chart-4: oklch(0.72 0.12 85);
+  --chart-5: oklch(0.76 0.022 155);
+  --sidebar: oklch(0.248 0.022 170);
+  --sidebar-foreground: oklch(0.96 0.008 140);
+  --sidebar-primary: oklch(0.70 0.10 160);
+  --sidebar-primary-foreground: oklch(0.17 0.02 170);
+  --sidebar-accent: oklch(0.32 0.024 170);
+  --sidebar-accent-foreground: oklch(0.96 0.008 140);
   --sidebar-border: oklch(1 0 0 / 12%);
-  --sidebar-ring: oklch(0.67 0.19 42);
+  --sidebar-ring: oklch(0.70 0.10 160);
 }
 
 @layer base {
@@ -126,10 +122,10 @@
   }
   body {
     @apply bg-background text-foreground;
-    /* Subtle warm gradient backdrop — like a soft coastal sky */
+    /* Subtle warm gradient backdrop — soft morning light over warm white */
     background-image:
-      radial-gradient(ellipse at top, oklch(0.96 0.025 75 / 0.6), transparent 60%),
-      radial-gradient(ellipse at bottom, oklch(0.95 0.02 258 / 0.3), transparent 50%);
+      radial-gradient(ellipse at top, oklch(0.952 0.014 155.6 / 0.75), transparent 62%),
+      radial-gradient(ellipse at bottom, oklch(0.968 0.009 134.9 / 0.9), transparent 55%);
     background-attachment: fixed;
     /* iOS Safari ignores fixed background attachment and repaints the whole
        gradient on every scroll frame, which makes the page feel laggy and
@@ -155,14 +151,14 @@
   .mireli-card {
     @apply bg-card border border-border rounded-xl;
     box-shadow:
-      0 1px 2px oklch(0.18 0.04 258 / 0.04),
-      0 4px 12px oklch(0.18 0.04 258 / 0.06);
+      0 1px 2px oklch(0.28 0.031 171.6 / 0.04),
+      0 4px 12px oklch(0.28 0.031 171.6 / 0.06);
     transition: box-shadow 0.2s ease, transform 0.15s ease;
   }
   .mireli-card:hover {
     box-shadow:
-      0 2px 4px oklch(0.18 0.04 258 / 0.06),
-      0 8px 20px oklch(0.18 0.04 258 / 0.10);
+      0 2px 4px oklch(0.28 0.031 171.6 / 0.06),
+      0 8px 20px oklch(0.28 0.031 171.6 / 0.10);
   }
   .mireli-card-tap:active {
     transform: scale(0.985);
@@ -172,9 +168,9 @@
   .mireli-accent-bar {
     background: linear-gradient(
       90deg,
-      oklch(0.28 0.07 258) 0%,
-      oklch(0.40 0.10 258) 50%,
-      oklch(0.67 0.19 42) 100%
+      oklch(0.380 0.063 171.4) 0%,
+      oklch(0.463 0.096 160.9) 55%,
+      oklch(0.891 0.031 168.3) 100%
     );
   }
 
@@ -183,10 +179,10 @@
     @apply rounded-xl border transition-all duration-200;
   }
   .mireli-pill-active {
-    background: linear-gradient(135deg, oklch(0.28 0.07 258), oklch(0.35 0.09 260));
-    color: oklch(0.99 0.005 75);
-    border-color: oklch(0.28 0.07 258);
-    box-shadow: 0 4px 12px oklch(0.28 0.07 258 / 0.25);
+    background: linear-gradient(135deg, oklch(0.380 0.063 171.4), oklch(0.463 0.096 160.9));
+    color: oklch(0.985 0.004 150);
+    border-color: oklch(0.380 0.063 171.4);
+    box-shadow: 0 4px 12px oklch(0.380 0.063 171.4 / 0.25);
   }
 
   /* Soft pulse for live indicators */
@@ -208,35 +204,35 @@
     animation: mireli-confirm 0.45s cubic-bezier(0.33, 1, 0.68, 1) 1;
   }
 
-  /* Passenger map markers */
+  /* Passenger map markers — Mireli evergreen */
   .mireli-map-marker {
     width: 13px;
     height: 13px;
     border-radius: 9999px;
     border: 2px solid oklch(1 0 0);
-    box-shadow: 0 2px 6px oklch(0.18 0.04 260 / 0.35);
+    box-shadow: 0 2px 6px oklch(0.28 0.031 171.6 / 0.32);
   }
   .mireli-map-marker--origin {
     width: 18px;
     height: 18px;
-    background: oklch(0.28 0.07 258);
+    background: oklch(0.463 0.096 160.9);
   }
   .mireli-map-marker--stop {
-    background: oklch(0.67 0.19 42);
+    background: oklch(0.63 0.085 162);
   }
   .mireli-map-marker--selected {
     width: 17px;
     height: 17px;
-    background: oklch(0.28 0.07 258);
+    background: oklch(0.380 0.063 171.4);
     box-shadow:
-      0 0 0 4px oklch(0.28 0.07 258 / 0.18),
-      0 2px 6px oklch(0.18 0.04 260 / 0.35);
+      0 0 0 4px oklch(0.463 0.096 160.9 / 0.20),
+      0 2px 6px oklch(0.28 0.031 171.6 / 0.32);
   }
   .mireli-map-marker--interactive {
     width: 22px;
     height: 22px;
     color: white;
-    background: #0f5760;
+    background: #146947;
     cursor: pointer;
   }
   .mireli-map-marker--airport {
@@ -247,7 +243,7 @@
     font-weight: 700;
   }
   .mireli-map-marker--interactive.mireli-map-marker--selected {
-    background: #162f4e;
+    background: #164d3e;
   }
   .mireli-map-marker--stage,
   .mireli-map-marker--stage.mireli-map-marker--selected {
@@ -264,8 +260,8 @@
     height: 9px;
     border: 1.5px solid white;
     border-radius: 50%;
-    background: #087469;
-    box-shadow: 0 0 0 1px #087469;
+    background: #146947;
+    box-shadow: 0 0 0 1px #146947;
     content: "";
   }
   .mireli-map-marker--stage:is(:hover, :focus-visible, .mireli-map-marker--selected) {
@@ -274,30 +270,30 @@
   .mireli-map-marker--stage:is(:hover, :focus-visible, .mireli-map-marker--selected)::before {
     width: 13px;
     height: 13px;
-    background: #162f4e;
-    box-shadow: 0 0 0 1px #162f4e;
+    background: #164d3e;
+    box-shadow: 0 0 0 1px #164d3e;
   }
   .mireli-map-marker--interactive:focus-visible {
-    outline: 3px solid #102635;
+    outline: 3px solid #164d3e;
     outline-offset: 3px;
   }
   .mireli-map-marker--cab {
     width: 16px;
     height: 16px;
-    background: oklch(0.62 0.16 250);
+    background: oklch(0.46 0.096 160.9);
   }
   .mireli-map-marker--live {
     box-shadow:
-      0 0 0 4px oklch(0.62 0.16 250 / 0.28),
-      0 2px 6px oklch(0.18 0.04 260 / 0.35);
+      0 0 0 4px oklch(0.463 0.096 160.9 / 0.28),
+      0 2px 6px oklch(0.28 0.031 171.6 / 0.32);
   }
   .mireli-map-marker--me {
     width: 15px;
     height: 15px;
-    background: oklch(0.55 0.19 255);
+    background: oklch(0.463 0.096 160.9);
     box-shadow:
-      0 0 0 4px oklch(0.55 0.19 255 / 0.22),
-      0 2px 6px oklch(0.18 0.04 260 / 0.35);
+      0 0 0 4px oklch(0.463 0.096 160.9 / 0.22),
+      0 2px 6px oklch(0.28 0.031 171.6 / 0.32);
   }
   .maplibregl-ctrl-attrib {
     font-size: 10px;
@@ -316,6 +312,12 @@
 body:has([data-map-workspace]) [data-floating-feedback] {
   display: none;
 }
+/* The redesigned passenger home and City Ride sheet own the whole screen;
+   the floating feedback tab would sit on top of the service grid. */
+body:has([data-mireli-home]) [data-floating-feedback],
+body:has([data-mireli-ride]) [data-floating-feedback] {
+  display: none;
+}
 
 .journey-workspace {
   position: relative;
@@ -330,6 +332,34 @@ body:has([data-map-workspace]) [data-floating-feedback] {
 .journey-map-surface {
   position: absolute;
   inset: 0;
+}
+
+/* Standalone booking map: the shared passenger map inside its own framed
+   container (no MapWorkspace around it), so insets fall back to zero. */
+.ride-map-frame {
+  --journey-header-size: 0px;
+  --journey-panel-inset: 0px;
+  --journey-sheet-inset: 0px;
+  isolation: isolate;
+}
+/* Keep map controls clear of the endpoint summary (top) and the overlapping
+   bottom sheet: zoom sits under the summary, framing + attribution sit
+   just above the sheet edge. */
+.ride-map-frame .maplibregl-ctrl-top-right {
+  top: 6.5rem;
+  right: .25rem;
+}
+.ride-map-frame .journey-map-buttons {
+  top: 10.75rem;
+  bottom: auto;
+  left: auto;
+  right: .75rem;
+}
+.ride-map-frame .journey-map-status {
+  bottom: 4rem;
+}
+.ride-map-frame .maplibregl-ctrl-bottom-right {
+  bottom: 1.5rem;
 }
 
 .journey-floating-header {
@@ -351,7 +381,7 @@ body:has([data-map-workspace]) [data-floating-feedback] {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 1.25rem 1.25rem 0 0;
-  box-shadow: 0 -3px 18px oklch(0.24 .04 250 / .11);
+  box-shadow: 0 -3px 18px oklch(0.28 0.031 171.6 / 0.12);
   transition: height 180ms ease-out;
   padding-bottom: env(safe-area-inset-bottom);
 }
@@ -441,15 +471,15 @@ body:has([data-map-workspace]) [data-floating-feedback] {
 }
 .journey-map-surface .mireli-map-marker--origin.mireli-map-marker--pickup,
 .journey-map-surface .mireli-map-marker--stage.mireli-map-marker--selected.mireli-map-marker--pickup::before {
-  background: #087469;
-  box-shadow: 0 0 0 2px #087469, 0 2px 5px #10263555;
+  background: #146947;
+  box-shadow: 0 0 0 2px #146947, 0 2px 5px #164d3e55;
 }
 
 .journey-map-surface .mireli-map-marker--origin.mireli-map-marker--dropoff,
 .journey-map-surface .mireli-map-marker--stage.mireli-map-marker--selected.mireli-map-marker--dropoff::before {
   border-radius: 4px;
-  background: #162f4e;
-  box-shadow: 0 0 0 2px #162f4e, 0 2px 5px #10263555;
+  background: #164d3e;
+  box-shadow: 0 0 0 2px #164d3e, 0 2px 5px #164d3e55;
 }
 /* Form-first mobile planner: until the passenger has chosen a journey (or is
    pinning a location) the map stays out of the way and the booking form owns
@@ -505,7 +535,7 @@ body:has([data-map-workspace]) [data-floating-feedback] {
   padding: .22rem .42rem;
   border: 1px solid white;
   border-radius: .375rem;
-  background: #162f4e;
+  background: #164d3e;
   color: white;
   font-size: .625rem;
   font-weight: 650;
@@ -524,5 +554,5 @@ body:has([data-map-workspace]) [data-floating-feedback] {
 }
 
 .journey-map-surface .mireli-map-marker--pickup[data-endpoint-label]::after {
-  background: #087469;
+  background: #146947;
 }

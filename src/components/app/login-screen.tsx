@@ -220,7 +220,7 @@ export function LoginScreen({ onDone }: { onDone: () => void }) {
                 <span className="text-[#69dfb4]">Mireli</span> Passenger
               </h1>
               <p className="mx-auto mt-3 max-w-[29ch] text-base leading-relaxed text-[#c1d1dc]">
-                Book and track your SGR and airport rides on the Kenya coast.
+                Book and track SGR transfers, airport rides and city rides across Kenya.
               </p>
               <div className="mt-7 grid gap-3">
                 <Button type="button" className={primaryButton} onClick={() => chooseMode("signin")}>Sign in</Button>

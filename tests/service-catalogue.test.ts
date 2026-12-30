@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  PILOT_COAST_REGIONS,
+  KENYA_SERVICE_REGIONS,
   SERVICE_DEFINITIONS,
   SERVICE_KEYS,
   canApproveService,
@@ -40,11 +40,13 @@ describe("shared Mireli service catalogue", () => {
     expect(canApproveService("not-a-service")).toBe(false);
   });
 
-  it("parses stored region lists safely and documents the pilot coast regions", () => {
+  it("parses stored region lists safely and covers all 47 Kenyan counties", () => {
     expect(parseRegions('["Mombasa","Diani"]')).toEqual(["Mombasa", "Diani"]);
     expect(parseRegions("not json")).toEqual([]);
     expect(parseRegions(null)).toEqual([]);
-    expect(PILOT_COAST_REGIONS).toContain("Mombasa");
-    expect(PILOT_COAST_REGIONS).toContain("Diani");
+    expect(KENYA_SERVICE_REGIONS).toHaveLength(47);
+    for (const county of ["Mombasa", "Kwale", "Nairobi", "Kisumu", "Nakuru", "Uasin Gishu", "Garissa", "Turkana"]) {
+      expect(KENYA_SERVICE_REGIONS).toContain(county);
+    }
   });
 });

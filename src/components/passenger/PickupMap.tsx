@@ -46,6 +46,8 @@ export type RideMapSelection = {
 
 type PickupMapProps = {
   origin?: MapPoint;
+  /** Where the map opens when no endpoint has been chosen yet (defaults to origin). */
+  initialCentre?: { lat: number; lng: number };
   stops?: MapPoint[];
   cabs?: MapCab[];
   selectedStopId?: string | null;
@@ -85,6 +87,7 @@ const EMPTY_CABS: MapCab[] = [];
  */
 export default function PickupMap({
   origin = PASSENGER_TERMINUS,
+  initialCentre,
   stops = EMPTY_STOPS,
   cabs = EMPTY_CABS,
   selectedStopId = null,
@@ -108,6 +111,7 @@ export default function PickupMap({
   plannedRouteOnly = false,
 }: PickupMapProps) {
   const { top, right, bottom, left, canFit } = useMapInsets();
+  const initialCentreRef = useRef(initialCentre);
   const cameraManual = useRef(false);
   const [cameraReset, setCameraReset] = useState(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -235,10 +239,11 @@ export default function PickupMap({
         // that worker, so it is published in `public/` at build time.
         maplibregl.setWorkerUrl("/maplibre-gl-worker.mjs");
 
+        const centre = initialCentreRef.current ?? { lat: origin.lat, lng: origin.lng };
         const map = new maplibregl.Map({
           container: containerRef.current,
           style: process.env.NEXT_PUBLIC_MIRELI_MAP_STYLE_URL || MAP_STYLE_URL,
-          center: [origin.lng, origin.lat],
+          center: [centre.lng, centre.lat],
           zoom: 12.4,
           scrollZoom: false,
           attributionControl: { compact: true },
@@ -497,7 +502,7 @@ export default function PickupMap({
     map.addLayer({
       id: routeLayer, type: "line", source: routeLayer,
       layout: { "line-cap": "round", "line-join": "round" },
-      paint: { "line-color": "#12576a", "line-width": 5 },
+      paint: { "line-color": "#146947", "line-width": 5 },
     });
     return () => {
       if (mapRef.current !== map) return;

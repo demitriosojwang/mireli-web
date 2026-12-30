@@ -37,7 +37,7 @@ export type ServiceDefinition = {
 export const SERVICE_DEFINITIONS: readonly ServiceDefinition[] = [
   { key: "sgr", name: "Mireli SGR", description: "Existing train-anchored SGR transfers and shared stage rides.", rolloutPhase: 1, implemented: true },
   { key: "airport", name: "Mireli Airport", description: "Existing private airport transfers and airport shuttle slots.", rolloutPhase: 1, implemented: true },
-  { key: "ride", name: "Mireli Ride", description: "Immediate point-to-point city rides priced per kilometre with a minimum fare.", rolloutPhase: 2, implemented: true },
+  { key: "ride", name: "Mireli Ride", description: "Immediate point-to-point city rides with one upfront price shown before you pay.", rolloutPhase: 2, implemented: true },
   { key: "reserve", name: "Mireli Reserve", description: "Scheduled private rides, advance reservations, guest and return bookings.", rolloutPhase: 2, implemented: false },
   { key: "hire", name: "Mireli Hire", description: "Hourly and full-day chauffeured vehicles with included hours, kilometres and excess charges.", rolloutPhase: 2, implemented: false },
   { key: "shuttle", name: "Mireli Shuttle", description: "Scheduled shared vehicle routes sold per seat with stops, capacity and occupancy.", rolloutPhase: 3, implemented: false },
@@ -96,13 +96,13 @@ export function parseRegions(json: string | null | undefined): string[] {
   }
 }
 
-/** The pilot coast region list from the directive; other regions are config later. */
-export const PILOT_COAST_REGIONS = [
-  "Mombasa",
-  "Likoni",
-  "Nyali",
-  "Bamburi",
-  "Shanzu",
-  "Mtwapa",
-  "Diani",
+/** Mireli is open countrywide — all 47 counties of Kenya are valid service regions. */
+export const KENYA_SERVICE_REGIONS = [
+  "Baringo", "Bomet", "Bungoma", "Busia", "Elgeyo-Marakwet", "Embu", "Garissa",
+  "Homa Bay", "Isiolo", "Kajiado", "Kakamega", "Kericho", "Kiambu", "Kilifi",
+  "Kirinyaga", "Kisii", "Kisumu", "Kitui", "Kwale", "Laikipia", "Lamu",
+  "Machakos", "Makueni", "Mandera", "Marsabit", "Meru", "Migori", "Mombasa",
+  "Murang'a", "Nairobi", "Nakuru", "Nandi", "Narok", "Nyamira", "Nyandarua",
+  "Nyeri", "Samburu", "Siaya", "Taita-Taveta", "Tana River", "Tharaka-Nithi",
+  "Trans Nzoia", "Turkana", "Uasin Gishu", "Vihiga", "Wajir", "West Pokot",
 ] as const;

@@ -1,28 +1,33 @@
-/** Airport shuttle destinations — the Kenyan coastal airports Mi-Reli serves.
- *  Each airport is a destination whose shuttle slots anchor driver-assigned
- *  trips through the same scheduler used for SGR feeder shuttles. */
+/** Airport transfer destinations — Kenyan airports Mi-Reli serves.
+ *  Airport transfers are private, distance-priced rides to or from any of these
+ *  airports. The coastal airports also anchor shuttle-slot trips through the
+ *  same scheduler used for SGR feeder shuttles. */
 
-export type AirportCode = "MBA" | "UKA" | "MYD" | "LAU" | "VPG";
+export type AirportCode = "MBA" | "UKA" | "MYD" | "LAU" | "VPG" | "NBO" | "WIL" | "KIS" | "EDL";
 
 export interface AirportDestination {
   code: AirportCode;
   name: string;
-  /** Shuttle travel time between Mombasa Terminus (Miritini) and the airport. */
-  durationMinutes: number;
-  /** Per-seat shared shuttle fare from the terminus (KSh). */
-  fare: number;
-  /** Door pickup surcharge per seat (KSh) — passes to the driver in full. */
-  homeSurcharge: number;
+  /** Short label used on buttons, lists and map pins. */
+  shortName: string;
+  /** Town or city the airport serves. */
+  area: string;
+  /** Shuttle travel time between Mombasa Terminus and the airport (coastal shuttles only). */
+  durationMinutes?: number;
+  /** Per-seat shared shuttle fare from the terminus in KSh (coastal shuttles only). */
+  fare?: number;
+  /** Door pickup surcharge per seat in KSh — passes to the driver in full (coastal shuttles only). */
+  homeSurcharge?: number;
   lat: number;
   lng: number;
 }
 
-/** The five coastal airports from the service map: Moi International (Mombasa),
- *  Diani/Ukunda, Malindi, Manda (Lamu), and Vipingo Ridge. */
 export const AIRPORT_DESTINATIONS: AirportDestination[] = [
   {
     code: "MBA",
     name: "Moi International Airport (Mombasa)",
+    shortName: "Moi International Airport",
+    area: "Mombasa",
     durationMinutes: 25,
     fare: 500,
     homeSurcharge: 100,
@@ -32,15 +37,19 @@ export const AIRPORT_DESTINATIONS: AirportDestination[] = [
   {
     code: "UKA",
     name: "Diani/Ukunda Airport",
+    shortName: "Ukunda Airstrip",
+    area: "Diani",
     durationMinutes: 75,
     fare: 800,
     homeSurcharge: 150,
     lat: -4.2855,
-    lng: 39.5860,
+    lng: 39.586,
   },
   {
     code: "MYD",
     name: "Malindi International Airport",
+    shortName: "Malindi International",
+    area: "Malindi",
     durationMinutes: 120,
     fare: 900,
     homeSurcharge: 150,
@@ -50,6 +59,8 @@ export const AIRPORT_DESTINATIONS: AirportDestination[] = [
   {
     code: "LAU",
     name: "Manda Airport (Lamu)",
+    shortName: "Manda Airport",
+    area: "Lamu",
     durationMinutes: 180,
     fare: 1200,
     homeSurcharge: 200,
@@ -59,14 +70,48 @@ export const AIRPORT_DESTINATIONS: AirportDestination[] = [
   {
     code: "VPG",
     name: "Vipingo Ridge Airport",
+    shortName: "Vipingo Ridge",
+    area: "Vipingo",
     durationMinutes: 55,
     fare: 600,
     homeSurcharge: 100,
     lat: -3.8102,
     lng: 39.8569,
   },
+  {
+    code: "NBO",
+    name: "Jomo Kenyatta International Airport",
+    shortName: "JKIA",
+    area: "Nairobi",
+    lat: -1.3192,
+    lng: 36.9278,
+  },
+  {
+    code: "WIL",
+    name: "Wilson Airport",
+    shortName: "Wilson Airport",
+    area: "Nairobi",
+    lat: -1.3217,
+    lng: 36.8158,
+  },
+  {
+    code: "KIS",
+    name: "Kisumu International Airport",
+    shortName: "Kisumu International",
+    area: "Kisumu",
+    lat: -0.0861,
+    lng: 34.7289,
+  },
+  {
+    code: "EDL",
+    name: "Eldoret International Airport",
+    shortName: "Eldoret International",
+    area: "Eldoret",
+    lat: 0.4045,
+    lng: 35.2383,
+  },
 ];
 
 export function getAirportByCode(code: string): AirportDestination | null {
-  return AIRPORT_DESTINATIONS.find((airport) => airport.code === code) ?? null;
+  return AIRPORT_DESTINATIONS.find((airport) => airport.code === code.toUpperCase()) ?? null;
 }

@@ -721,6 +721,12 @@ export async function b2c(params: {
 }): Promise<DarajaResultCode> {
   const creds = await resolveDaraja();
   const apiVersion = params.apiVersion ?? "v3";
+  if (creds.mode !== "mock" && !b2cProductApproved()) {
+    return {
+      resultCode: "B2C_NOT_APPROVED",
+      resultDesc: "B2C is not enabled: product approval and a dedicated payout initiator must be verified first. No money was sent.",
+    };
+  }
   if (creds.mode !== "mock" && (!params.resultUrl || !params.timeoutUrl || (apiVersion === "v3" && !params.originatorId))) {
     throw new Error("B2C requires a durable settlement attempt and correlated callback endpoints.");
   }
@@ -808,12 +814,284 @@ export async function b2c(params: {
 
 export function driverPayoutProviderReady(creds: DarajaCredentials): boolean {
   if (creds.mode === "mock") return isLocalDemoEnabled();
+  if (!b2cProductApproved()) return false;
   if (process.env.MPESA_LIVE_PAYOUTS_ENABLED !== "true" || creds.environment !== "production" ||
     !/^\d{5,7}$/.test(creds.b2cShortcode) || !creds.initiatorName) return false;
   try {
     return new URL(creds.callbackBaseUrl).protocol === "https:" && Boolean(securityCredential(creds));
   } catch {
     return false;
+  }
+}
+
+// ─── Product approval & additional approved Daraja products ──────────────────
+
+/**
+ * Products the platform owner has confirmed are approved on the Daraja app.
+ * This is an operational allow-list, not a capability claim: a product that is
+ * not listed here (or explicitly flagged) is refused before any HTTP request.
+ * B2C is deliberately NOT in the default list — its approval and initiator
+ * must be verified separately and enabled explicitly.
+ */
+export const DARAJA_PRODUCTS = [
+  "stk_push",
+  "c2b",
+  "dynamic_qr",
+  "transaction_status",
+  "account_balance",
+  "pull_transactions",
+  "b2c",
+  "reversal",
+] as const;
+export type DarajaProduct = (typeof DARAJA_PRODUCTS)[number];
+export const DEFAULT_APPROVED_PRODUCTS: readonly DarajaProduct[] = [
+  "stk_push",
+  "c2b",
+  "dynamic_qr",
+  "transaction_status",
+  "account_balance",
+  "pull_transactions",
+];
+
+function approvedProductSet(): Set<string> {
+  const raw = process.env.MPESA_APPROVED_PRODUCTS;
+  if (raw === undefined || raw.trim() === "") return new Set(DEFAULT_APPROVED_PRODUCTS);
+  return new Set(raw.split(",").map((value) => value.trim().toLowerCase()).filter(Boolean));
+}
+
+export function isDarajaProductApproved(product: DarajaProduct): boolean {
+  return approvedProductSet().has(product);
+}
+
+/** B2C payouts need an explicit approval flag as well as live credential gates. */
+export function b2cProductApproved(): boolean {
+  return process.env.MPESA_B2C_PRODUCT_APPROVED === "true" || isDarajaProductApproved("b2c");
+}
+
+export type DarajaProductState = {
+  product: DarajaProduct;
+  approved: boolean;
+  implemented: boolean;
+  liveConfigured: boolean;
+  ready: boolean;
+  note: string;
+};
+
+/** Read-only readiness table for admin/ops display. Never calls Daraja. */
+export function darajaProductStatus(creds: DarajaCredentials): DarajaProductState[] {
+  const initiator = Boolean(creds.initiatorName && securityCredential(creds));
+  const shortcodeOk = /^\d{5,7}$/.test(creds.shortcode);
+  const collectionConfigured = creds.mode === "live" && shortcodeOk && Boolean(creds.consumerKey && creds.consumerSecret && creds.passkey);
+  const queryConfigured = creds.mode === "live" && shortcodeOk && Boolean(creds.consumerKey && creds.consumerSecret) && initiator;
+  const row = (
+    product: DarajaProduct,
+    approved: boolean,
+    liveConfigured: boolean,
+    note: string,
+    implemented = true,
+    enabled = true,
+  ): DarajaProductState => ({
+    product,
+    approved,
+    implemented,
+    liveConfigured,
+    ready: enabled && approved && implemented && liveConfigured,
+    note,
+  });
+  return [
+    row("stk_push", isDarajaProductApproved("stk_push"), collectionConfigured, "Lipa na M-Pesa Online (passenger fares)."),
+    row("c2b", isDarajaProductApproved("c2b"), collectionConfigured, "Paybill confirmations routed to bookings and City Rides."),
+    row("dynamic_qr", isDarajaProductApproved("dynamic_qr"), collectionConfigured, "Dynamic QR generation for passenger checkout."),
+    row("transaction_status", isDarajaProductApproved("transaction_status"), queryConfigured, "Missed-callback recovery sweep (needs initiator)."),
+    row("account_balance", isDarajaProductApproved("account_balance"), queryConfigured, "Read-only float balance query (needs initiator)."),
+    row("pull_transactions", isDarajaProductApproved("pull_transactions"), queryConfigured, "Read-only transaction reconciliation pull (needs initiator)."),
+    row("b2c", b2cProductApproved(), driverPayoutProviderReady(creds), "Driver/founder payouts. Requires explicit approval, dedicated initiator and MPESA_LIVE_PAYOUTS_ENABLED=true."),
+    row("reversal", false, false, "Reversals are intentionally disabled for this pilot.", true, false),
+  ];
+}
+
+/** Register the C2B v2 confirmation/validation URLs with Safaricom. */
+export async function registerC2bUrls(): Promise<{ ok: boolean; mode: string; responseCode?: string; responseDescription: string }> {
+  const creds = await resolveDaraja();
+  if (!isDarajaProductApproved("c2b")) {
+    return { ok: false, mode: creds.mode, responseCode: "PRODUCT_NOT_APPROVED", responseDescription: "C2B is not in the approved Daraja product list." };
+  }
+  if (creds.mode === "mock") {
+    return { ok: true, mode: "mock", responseCode: "0", responseDescription: "Simulated C2B v2 URL registration (no request sent)." };
+  }
+  const urls = callbackUrls(creds);
+  try {
+    if (new URL(urls.base).protocol !== "https:") {
+      return { ok: false, mode: creds.mode, responseCode: "400", responseDescription: "C2B URLs require a public HTTPS callback base." };
+    }
+  } catch {
+    return { ok: false, mode: creds.mode, responseCode: "400", responseDescription: "Callback base URL is invalid." };
+  }
+  try {
+    const token = await getAccessToken(creds);
+    const res = await darajaFetch(`${apiBase(creds)}/mpesa/c2b/v2/registerurl`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ShortCode: creds.shortcode,
+        ResponseType: "Completed",
+        ConfirmationURL: urls.c2bConfirmation,
+        ValidationURL: urls.c2bConfirmation,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ResponseCode?: string; ResponseDescription?: string; errorMessage?: string };
+    const ok = data.ResponseCode === "0";
+    return {
+      ok,
+      mode: creds.mode,
+      responseCode: data.ResponseCode || String(res.status),
+      responseDescription: ok ? data.ResponseDescription || "C2B URLs registered" : data.errorMessage || data.ResponseDescription || "C2B registration rejected",
+    };
+  } catch (e) {
+    return { ok: false, mode: creds.mode, responseCode: RESULT_CODES.TIMEOUT, responseDescription: `Could not reach Daraja: ${e instanceof Error ? e.message : "network error"}` };
+  }
+}
+
+/** Generate a Dynamic QR for a payer. The QR payload is returned to the caller only. */
+export async function generateDynamicQr(params: {
+  amount: number;
+  refNo: string;
+  merchantName?: string;
+  trxCode?: string;
+}): Promise<{ ok: boolean; mode: string; qrData?: string; responseCode: string; responseDescription: string }> {
+  const creds = await resolveDaraja();
+  const amount = Math.round(params.amount);
+  const refNo = (params.refNo || "").trim();
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    return { ok: false, mode: creds.mode, responseCode: "400", responseDescription: "QR amount must be a positive whole shilling value." };
+  }
+  if (!refNo || refNo.length > 12) {
+    return { ok: false, mode: creds.mode, responseCode: "400", responseDescription: "QR reference must be 1–12 characters." };
+  }
+  if (!isDarajaProductApproved("dynamic_qr")) {
+    return { ok: false, mode: creds.mode, responseCode: "PRODUCT_NOT_APPROVED", responseDescription: "Dynamic QR is not in the approved Daraja product list." };
+  }
+  if (creds.mode === "mock") {
+    return { ok: true, mode: "mock", qrData: `SIM-QR:${refNo}:KES${amount}`, responseCode: "0", responseDescription: "Simulated dynamic QR (no request sent)." };
+  }
+  try {
+    const token = await getAccessToken(creds);
+    const res = await darajaFetch(`${apiBase(creds)}/mpesa/qrcode/v1/generate`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        MerchantName: (params.merchantName || "MIRELI").slice(0, 30),
+        RefNo: refNo,
+        Amount: amount,
+        TrxCode: params.trxCode || process.env.MPESA_QR_TRX_CODE?.trim() || "BG",
+        CPI: creds.shortcode,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ResponseCode?: string; ResponseDescription?: string; QRCode?: string; errorMessage?: string };
+    if (data.ResponseCode === "0" && data.QRCode) {
+      return { ok: true, mode: creds.mode, qrData: data.QRCode, responseCode: "0", responseDescription: data.ResponseDescription || "QR generated" };
+    }
+    return { ok: false, mode: creds.mode, responseCode: data.ResponseCode || String(res.status), responseDescription: data.errorMessage || data.ResponseDescription || "QR generation rejected" };
+  } catch (e) {
+    return { ok: false, mode: creds.mode, responseCode: RESULT_CODES.TIMEOUT, responseDescription: `Could not reach Daraja: ${e instanceof Error ? e.message : "network error"}` };
+  }
+}
+
+/** Request the M-Pesa float balance. Result is delivered asynchronously to the callback. */
+export async function accountBalance(params?: { resultUrl?: string; timeoutUrl?: string }): Promise<{
+  ok: boolean; mode: string; pending: boolean; responseCode: string; responseDescription: string; conversationId?: string;
+}> {
+  const creds = await resolveDaraja();
+  if (!isDarajaProductApproved("account_balance")) {
+    return { ok: false, mode: creds.mode, pending: false, responseCode: "PRODUCT_NOT_APPROVED", responseDescription: "Account Balance is not in the approved Daraja product list." };
+  }
+  if (creds.mode === "mock") {
+    return { ok: true, mode: "mock", pending: false, responseCode: "0", responseDescription: "Simulated Account Balance query (no request sent; no balance was read)." };
+  }
+  const initiator = securityCredential(creds);
+  if (!creds.initiatorName || !initiator) {
+    return { ok: false, mode: creds.mode, pending: false, responseCode: RESULT_CODES.INVALID_INITIATOR, responseDescription: "Account Balance needs an initiator name + security credential." };
+  }
+  const urls = callbackUrls(creds);
+  const resultUrl = params?.resultUrl || urls.b2cResult;
+  const timeoutUrl = params?.timeoutUrl || urls.stkTimeout;
+  try {
+    const token = await getAccessToken(creds);
+    const res = await darajaFetch(`${apiBase(creds)}/mpesa/accountbalance/v1/query`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        Initiator: creds.initiatorName,
+        SecurityCredential: initiator,
+        CommandID: "AccountBalance",
+        PartyA: creds.b2cShortcode || creds.shortcode,
+        IdentifierType: "4",
+        ResultURL: resultUrl,
+        QueueTimeOutURL: timeoutUrl,
+        Remarks: "Mi-Reli reconciliation balance",
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ResponseCode?: string; ResponseDescription?: string; errorMessage?: string; ConversationID?: string };
+    if (data.ResponseCode === "0") {
+      return { ok: true, mode: creds.mode, pending: true, responseCode: "0", responseDescription: data.ResponseDescription || "Account Balance request accepted", conversationId: data.ConversationID };
+    }
+    return { ok: false, mode: creds.mode, pending: false, responseCode: data.ResponseCode || String(res.status), responseDescription: data.errorMessage || data.ResponseDescription || "Account Balance rejected" };
+  } catch (e) {
+    return { ok: false, mode: creds.mode, pending: false, responseCode: RESULT_CODES.TIMEOUT, responseDescription: `Could not reach Daraja: ${e instanceof Error ? e.message : "network error"}` };
+  }
+}
+
+/** Pull transaction history for reconciliation. Dates use "YYYY-MM-DD HH:mm:ss" (EAT). */
+export async function pullTransactions(params: {
+  startDate: string;
+  endDate: string;
+  offsetValue?: number;
+  shortcode?: string;
+  resultUrl?: string;
+  timeoutUrl?: string;
+}): Promise<{ ok: boolean; mode: string; pending: boolean; responseCode: string; responseDescription: string; conversationId?: string }> {
+  const creds = await resolveDaraja();
+  if (!isDarajaProductApproved("pull_transactions")) {
+    return { ok: false, mode: creds.mode, pending: false, responseCode: "PRODUCT_NOT_APPROVED", responseDescription: "Pull Transactions is not in the approved Daraja product list." };
+  }
+  const stamp = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
+  if (!stamp.test(params.startDate) || !stamp.test(params.endDate)) {
+    return { ok: false, mode: creds.mode, pending: false, responseCode: "400", responseDescription: 'Dates must use "YYYY-MM-DD HH:mm:ss".' };
+  }
+  if (creds.mode === "mock") {
+    return { ok: true, mode: "mock", pending: false, responseCode: "0", responseDescription: "Simulated Pull Transactions (no request sent; no transactions returned)." };
+  }
+  const initiator = securityCredential(creds);
+  if (!creds.initiatorName || !initiator) {
+    return { ok: false, mode: creds.mode, pending: false, responseCode: RESULT_CODES.INVALID_INITIATOR, responseDescription: "Pull Transactions needs an initiator name + security credential." };
+  }
+  const urls = callbackUrls(creds);
+  try {
+    const token = await getAccessToken(creds);
+    const res = await darajaFetch(`${apiBase(creds)}/mpesa/pulltransactions/v1/query`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ShortCode: params.shortcode || creds.shortcode,
+        StartDate: params.startDate,
+        EndDate: params.endDate,
+        OffsetValue: String(Math.max(0, Math.trunc(params.offsetValue ?? 0))),
+        CommandID: "PullTransactions",
+        IdentifierType: "4",
+        ResultURL: params.resultUrl || urls.b2cResult,
+        QueueTimeOutURL: params.timeoutUrl || urls.stkTimeout,
+        Initiator: creds.initiatorName,
+        SecurityCredential: initiator,
+        Remarks: "Mi-Reli transaction reconciliation",
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ResponseCode?: string; ResponseDescription?: string; errorMessage?: string; ConversationID?: string };
+    if (data.ResponseCode === "0") {
+      return { ok: true, mode: creds.mode, pending: true, responseCode: "0", responseDescription: data.ResponseDescription || "Pull Transactions accepted", conversationId: data.ConversationID };
+    }
+    return { ok: false, mode: creds.mode, pending: false, responseCode: data.ResponseCode || String(res.status), responseDescription: data.errorMessage || data.ResponseDescription || "Pull Transactions rejected" };
+  } catch (e) {
+    return { ok: false, mode: creds.mode, pending: false, responseCode: RESULT_CODES.TIMEOUT, responseDescription: `Could not reach Daraja: ${e instanceof Error ? e.message : "network error"}` };
   }
 }
 

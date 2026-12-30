@@ -78,6 +78,12 @@ describe("City Ride driver completion — SIMULATION (in-memory transaction)", (
     const debits = journal.postings.filter((row) => row.direction === "debit").reduce((sum, row) => sum + row.amountMinor, 0);
     const credits = journal.postings.filter((row) => row.direction === "credit").reduce((sum, row) => sum + row.amountMinor, 0);
     expect(debits).toBe(credits);
+    // The materialized driver wallet is credited the exact driver fare (KSh 700),
+    // and the access fee (KSh 60) is never taken from the driver.
+    expect(sim().state.wallet).toMatchObject({
+      driverId: "driver-sim",
+      availableMinor: 70_000,
+    });
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
       action: "city_ride.driver_complete",
       entityId: "crb-sim",
@@ -91,6 +97,7 @@ describe("City Ride driver completion — SIMULATION (in-memory transaction)", (
     await expect(driverCityRideCommand("driver-sim", "crb-sim", { action: "complete" }))
       .rejects.toMatchObject({ code: "BOOKING_NOT_COMPLETABLE" });
     expect(sim().state.journals).toHaveLength(1);
+    expect(sim().state.wallet?.availableMinor).toBe(70_000);
   });
 
   it("refuses completion by, or for, an unpaid booking or another driver", async () => {

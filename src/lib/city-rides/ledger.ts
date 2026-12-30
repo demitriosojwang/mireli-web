@@ -133,5 +133,15 @@ export async function postCityRideCompletion(
   if (changed.count !== 1) {
     throw new DriverError(409, "BOOKING_STATE_CHANGED", "Refresh the City Ride booking before completing it.");
   }
+  // Materialize the driver's wallet row from the same transaction that posted
+  // the earnings journal. Only a newly-created journal moves the balance, so a
+  // retried or duplicated completion can never credit the driver twice.
+  if (!journal.duplicate && booking.driverFareMinor > 0) {
+    await tx.driverWallet.upsert({
+      where: { driverId },
+      create: { driverId, availableMinor: booking.driverFareMinor },
+      update: { availableMinor: { increment: booking.driverFareMinor }, version: { increment: 1 } },
+    });
+  }
   return journal;
 }

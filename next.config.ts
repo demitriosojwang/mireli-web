@@ -11,6 +11,8 @@ const nextConfig: NextConfig = {
     ignoreBuildErrors: false,
   },
   reactStrictMode: true,
+  // The dev-tools bubble overlaps the passenger bottom nav in local previews.
+  devIndicators: false,
   // Long-lived caching for stable public assets (the service worker and HTML
   // keep their revalidation behaviour; only fingerprinted-style files opt in).
   async headers() {

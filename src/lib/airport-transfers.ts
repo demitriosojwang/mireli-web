@@ -29,7 +29,7 @@ const POSITION_FRESHNESS_MS = 90_000;
 function optionalPin(value: unknown): TransferPin | null {
   if (value == null) return null;
   if (isTransferPin(value)) return value;
-  throw new DriverError(400, "INVALID_PIN", "Choose a valid pin on the Kenya coast.");
+  throw new DriverError(400, "INVALID_PIN", "Choose a valid pin near this airport.");
 }
 
 type TransferNavigationRecord = {
@@ -132,7 +132,7 @@ export async function createAirportTransfer(passengerId: string, body: Record<st
   }
   const airport = body.airport;
   const direction = body.direction;
-  if ((airport !== "mba" && airport !== "uka") || (direction !== "from" && direction !== "to")) {
+  if (typeof airport !== "string" || !getAirportByCode(airport) || (direction !== "from" && direction !== "to")) {
     throw new DriverError(400, "INVALID_JOURNEY", "Choose an airport and a transfer direction.");
   }
   const address = text(body.address, "Hotel or address", 3, 160);

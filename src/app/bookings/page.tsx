@@ -204,7 +204,6 @@ export default function BookingsPage() {
   return (
     <div className="flex min-h-dvh flex-col bg-background">
       <SiteHeader subtitle="My rides" />
-      <SiteNav />
       <main className="mx-auto w-full max-w-md flex-1 px-4 pb-8 sm:max-w-2xl sm:px-6 lg:max-w-4xl xl:max-w-5xl">
         <p className="mb-4 text-xs text-muted-foreground">
           Your fare is held by the platform until your ride is delivered — never paid directly to a
@@ -302,6 +301,7 @@ export default function BookingsPage() {
       </main>
 
       <SiteFooter />
+      <SiteNav />
       <InstallPrompt />
 
       {payFor && (

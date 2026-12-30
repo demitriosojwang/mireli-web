@@ -2,7 +2,7 @@
 
 import { PassengerPlaceLookup, type PassengerPlace } from "@/components/passenger/PassengerPlaceLookup";
 import { isTransferPin, type TransferPin } from "@/lib/airport-transfer-pins";
-import { getAirportByCode } from "@/lib/airport-catalogue";
+import { AIRPORT_DESTINATIONS } from "@/lib/airport-catalogue";
 import { ArrowLeft, ArrowRight, Plane, Search } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
@@ -12,17 +12,20 @@ import { api, useMe } from "@/lib/client";
 import { PaySheet } from "@/components/pay-sheet";
 import { ksh } from "@/lib/format";
 
-const AIRPORTS = {
-  mba: "Moi International Airport",
-  uka: "Ukunda Airstrip",
-} as const;
-
-export type TransferAirport = keyof typeof AIRPORTS;
-export const AIRPORT_TRANSFER_OPTIONS = (["mba", "uka"] as const).map((id) => {
-  const airport = getAirportByCode(id.toUpperCase())!;
-  return { id, label: AIRPORTS[id], area: id === "mba" ? "Mombasa" : "Diani",
-    point: { id: airport.code, name: AIRPORTS[id], lat: airport.lat, lng: airport.lng } };
-});
+// Every Kenyan airport in the catalogue: Mombasa, Diani, Malindi, Lamu,
+// Vipingo, Nairobi (JKIA and Wilson), Kisumu and Eldoret.
+const AIRPORT_OPTIONS = AIRPORT_DESTINATIONS.map((airport) => ({
+  id: airport.code.toLowerCase(),
+  label: airport.shortName,
+  area: airport.area,
+  point: { id: airport.code, name: airport.shortName, lat: airport.lat, lng: airport.lng },
+}));
+export type TransferAirport = string;
+export const AIRPORT_TRANSFER_OPTIONS = AIRPORT_OPTIONS;
+const AIRPORTS: Record<string, string> = Object.fromEntries(AIRPORT_OPTIONS.map((option) => [option.id, option.label]));
+function isTransferAirport(value: unknown): value is TransferAirport {
+  return typeof value === "string" && AIRPORT_OPTIONS.some((option) => option.id === value);
+}
 
 type TransferDraft = {
   airport: TransferAirport;
@@ -42,7 +45,7 @@ const TRANSFER_DRAFT_KEY = "mireli:airport-transfer-draft";
 
 type AirportRequest = {
   id: string;
-  airport: keyof typeof AIRPORTS;
+  airport: TransferAirport;
   direction: "from" | "to";
   address: string;
   pickupAt: string;
@@ -127,7 +130,7 @@ export default function AirportRequestForm({
   const formRef = useRef<HTMLFormElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const fromAirport = direction === "from";
-  const airportName = airport ? AIRPORTS[airport] : "";
+  const airportName = airport ? AIRPORTS[airport] ?? airport : "";
   const query = search.trim().toLowerCase();
   const airportMatches = query ? AIRPORT_TRANSFER_OPTIONS.filter(({ label, area, point }) =>
     `${label} ${area} ${point.id}`.toLowerCase().includes(query)
@@ -142,7 +145,7 @@ export default function AirportRequestForm({
         sessionStorage.removeItem(TRANSFER_DRAFT_KEY);
         const savedDraft = JSON.parse(raw) as TransferDraft;
         const saved = { ...savedDraft, vehicleCapacity: savedDraft.vehicleCapacity ?? 4 };
-        if ((saved.airport !== "mba" && saved.airport !== "uka") ||
+        if (!isTransferAirport(saved.airport) ||
             (saved.direction !== "from" && saved.direction !== "to") ||
             typeof saved.address !== "string" || typeof saved.date !== "string" ||
             typeof saved.time !== "string" || !Number.isInteger(saved.passengers) ||
@@ -301,7 +304,7 @@ export default function AirportRequestForm({
           const missed = request.status === "requested" && Date.parse(request.pickupAt) <= Date.now();
           return (
             <article key={request.id} className="grid gap-2 rounded-xl border p-3 text-sm">
-              <h3 className="font-semibold">{request.direction === "from" ? "From " : "To "}{AIRPORTS[request.airport]}</h3>
+                  <h3 className="font-semibold">{request.direction === "from" ? "From " : "To "}{AIRPORTS[request.airport] ?? request.airport}</h3>
               <p>{request.address} · {pickupFormat.format(new Date(request.pickupAt))} EAT</p>
               {request.fareAmount > 0 && <p className="font-semibold">{ksh(request.fareAmount)} due</p>}
               <p role="status" className="text-muted-foreground">
@@ -401,7 +404,7 @@ export default function AirportRequestForm({
                 <span className="relative block">
                   <Search aria-hidden className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-primary" />
                   <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
-                    className={`${input} rounded-full ps-9`} placeholder="Try Moi, MBA, Ukunda or Diani" autoComplete="off" />
+                    className={`${input} rounded-full ps-9`} placeholder="Try JKIA, Moi, Kisumu or Eldoret" autoComplete="off" />
                 </span>
               </label>
               {query && (
@@ -416,7 +419,7 @@ export default function AirportRequestForm({
                       </button>
                     </li>
                   ))}
-                  {!airportMatches.length && <li className="py-2 text-sm text-muted-foreground">No matching airport. Try Moi or Ukunda.</li>}
+                  {!airportMatches.length && <li className="py-2 text-sm text-muted-foreground">No matching airport. Try JKIA, Moi or Kisumu.</li>}
                 </ul>
               )}
               {!query && <p className="text-xs text-muted-foreground">Search or tap a pin on the map.</p>}

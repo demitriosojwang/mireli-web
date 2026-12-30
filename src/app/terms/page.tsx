@@ -12,17 +12,17 @@ export default function TermsPage() {
       <main className="mx-auto w-full max-w-md flex-1 px-4 py-6 text-sm leading-relaxed text-muted-foreground">
         <h1 className="text-lg font-bold text-foreground">Terms of Service</h1>
         <p className="mt-1 text-xs">
-          Last updated: 8 November 2026 · Mi-Reli (Mireli SGR Pilot), Mombasa, Kenya
+          Last updated: 30 December 2026 · Mireli, Kenya
         </p>
 
         <div className="mt-5 space-y-5 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:text-foreground [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-2 [&_p]:mt-1 [&_li]:mt-1">
           <section>
             <h2>1. What Mi-Reli does</h2>
             <p>
-              Mi-Reli arranges ground rides that connect with Madaraka Express trains at Mombasa
-              Terminus, using approved drivers and designated pickup or drop-off stages. We are a
-              booking platform, not a transport operator: each ride is provided by an independent
-              driver.
+              Mireli arranges rides across Kenya, including SGR transfers that connect with
+              Madaraka Express trains at Mombasa Terminus, airport rides and city rides, using
+              approved drivers and designated pickup or drop-off stages. We are a booking
+              platform, not a transport operator: each ride is provided by an independent driver.
             </p>
           </section>
 

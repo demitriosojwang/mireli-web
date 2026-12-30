@@ -2,7 +2,97 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { confirmBookingPayment } from "@/lib/money";
+import { confirmCityRidePayment } from "@/lib/city-rides/payment";
 import { resolveDaraja, RESULT_CODES, generateMpesaReceipt, verifyCallbackToken } from "@/lib/daraja";
+
+type CityRideC2bBody = {
+  TransID?: string;
+  TransTime?: string;
+  TransAmount?: string | number;
+  MSISDN?: string;
+};
+
+/**
+ * City Ride Paybill confirmations: BillRefNumber is the City Ride booking
+ * code (CR-XXXXXXXX). Amounts on City Ride bookings are stored in minor units,
+ * so the shilling amount received from Daraja is converted before comparing.
+ * Only an exact amount against an unpaid booking confirms it; everything else
+ * is stored as a finance-review exception and audited.
+ */
+async function handleCityRideC2b(
+  cityRideId: string,
+  transId: string,
+  body: CityRideC2bBody,
+): Promise<void> {
+  const received = Number(body.TransAmount);
+  const validAmount = Number.isSafeInteger(received) && received > 0;
+  const amountMinor = validAmount ? received * 100 : 0;
+  const receipt = transId;
+  const payment = await db.$transaction(async (tx) => {
+    // Serialize against any other confirmation for the same City Ride.
+    await tx.$queryRaw`SELECT "id" FROM "CityRideBooking" WHERE "id" = ${cityRideId} FOR UPDATE`;
+    const ride = await tx.cityRideBooking.findUnique({ where: { id: cityRideId } });
+    if (!ride) return null;
+    const existing = await tx.mpesaTransaction.findUnique({ where: { checkoutRequestId: transId } });
+    if (existing) return { duplicate: true as const };
+    const enough =
+      validAmount &&
+      amountMinor === ride.totalMinor &&
+      ride.status === "awaiting_payment" &&
+      ride.paymentStatus === "unpaid";
+    await tx.mpesaTransaction.create({
+      data: {
+        cityRideBookingId: ride.id,
+        phone: body.MSISDN || "paybill",
+        amount: amountMinor,
+        checkoutRequestId: transId,
+        merchantRequestId: `c2b-${body.TransTime || Date.now()}`,
+        status: enough ? "confirmed" : "failed",
+        resultCode: enough ? RESULT_CODES.SUCCESS : "4001",
+        resultDesc: enough
+          ? "C2B confirmation — paybill payment matched to City Ride booking"
+          : !validAmount
+            ? "C2B payment has an invalid amount and needs finance review"
+            : amountMinor !== ride.totalMinor
+              ? `C2B amount mismatch: received KSh ${received}; City Ride requires exactly KSh ${ride.totalMinor / 100}`
+              : `C2B payment received but City Ride is ${ride.paymentStatus === "paid" ? ride.status : ride.status.replace("_", " ")}`,
+        mpesaReceipt: receipt,
+        confirmedAt: enough ? new Date() : null,
+      },
+    });
+    return { duplicate: false as const, ride, enough };
+  });
+  if (!payment || payment.duplicate) return;
+  const { ride, enough } = payment;
+  if (enough) {
+    await confirmCityRidePayment(ride.id, { receipt, checkoutRequestId: transId });
+    await audit({
+      actorId: "system",
+      actorName: "Daraja C2B",
+      actorRole: "system",
+      action: "payment.c2b_confirmed",
+      entity: "city_ride_booking",
+      entityId: ride.id,
+      metadata: { code: ride.code, receipt, amountMinor },
+    });
+  } else {
+    await audit({
+      actorId: "system",
+      actorName: "Daraja C2B",
+      actorRole: "system",
+      action: "payment.c2b_mismatch",
+      entity: "city_ride_booking",
+      entityId: ride.id,
+      metadata: {
+        code: ride.code,
+        receipt,
+        amountMinor: validAmount ? amountMinor : null,
+        bookingStatus: ride.status,
+        paymentStatus: ride.paymentStatus,
+      },
+    });
+  }
+}
 
 /**
  * Safaricom Daraja → C2B confirmation webhook.
@@ -49,6 +139,17 @@ export async function POST(req: NextRequest) {
 
     const bookingRef = await db.booking.findUnique({ where: { code: billRef }, select: { id: true } });
     if (!bookingRef) {
+      // City Ride bookings use CR-XXXXXXXX account references.
+      const cityRideModel = (db as unknown as {
+        cityRideBooking?: { findUnique: (args: { where: { code: string }; select: { id: true } }) => Promise<{ id: string } | null> };
+      }).cityRideBooking;
+      const cityRideRef = billRef.startsWith("CR-") && cityRideModel
+        ? await cityRideModel.findUnique({ where: { code: billRef }, select: { id: true } })
+        : null;
+      if (cityRideRef) {
+        await handleCityRideC2b(cityRideRef.id, transId, body);
+        return accepted;
+      }
       // Unknown account — accept so Daraja stops retrying; flagged for recon.
       await audit({
         actorId: "system",
