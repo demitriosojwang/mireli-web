@@ -16,12 +16,14 @@ describe("shared Mireli service catalogue", () => {
     expect(new Set(SERVICE_DEFINITIONS.map((service) => service.rolloutPhase))).toEqual(new Set([1, 2, 3, 4]));
   });
 
-  it("marks every built service as implemented, leaving only Shuttle and Fleet unbuilt", () => {
+  it("marks every passenger-bookable service implemented; Fleet stays an operator console", () => {
     expect(SERVICE_DEFINITIONS.filter((service) => service.implemented).map((service) => service.key)).toEqual([
-      "sgr", "airport", "ride", "reserve", "hire", "executive",
+      "sgr", "airport", "ride", "reserve", "hire", "shuttle", "executive",
       "events", "tours", "business", "partners", "intercity", "delivery",
     ]);
-    expect(SERVICE_DEFINITIONS.filter((service) => !service.implemented).map((service) => service.key)).toEqual(["shuttle", "fleet"]);
+    // Fleet is an operator view (Admin -> Fleet), not a bookable service: it
+    // has no quote/booking/payment path, so it never becomes public inventory.
+    expect(SERVICE_DEFINITIONS.filter((service) => !service.implemented).map((service) => service.key)).toEqual(["fleet"]);
   });
 
   it("never exposes an unapproved, disabled or unbuilt service to the public", () => {

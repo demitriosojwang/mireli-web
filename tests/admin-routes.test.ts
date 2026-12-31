@@ -90,7 +90,7 @@ describe("admin route catalogue", () => {
 
     expect(response.status).toBe(201);
     expect(mocks.routeCreate).toHaveBeenCalledWith(expect.objectContaining({
-      data: { name: "Coast route", durationMinutes: 75, charterPrice: 0, active: false },
+      data: { name: "Coast route", durationMinutes: 75, charterPrice: 0, active: false, serviceKind: "sgr_feeder" },
     }));
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "route.create", entityId: "route-1" }));
   });
