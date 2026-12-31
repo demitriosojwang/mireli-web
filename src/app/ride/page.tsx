@@ -30,6 +30,7 @@ export default async function RidePage({
     dropoffLabel: text(params.dropoff) || undefined,
     dropoffLat: num(params.dropoffLat),
     dropoffLng: num(params.dropoffLng),
+    service: text(params.service) === "executive" ? "executive" : "ride",
   };
   return <CityRideClient initial={initial} />;
 }

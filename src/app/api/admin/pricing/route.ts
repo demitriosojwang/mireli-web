@@ -25,6 +25,14 @@ import {
   listHireRules,
   retireHireRule,
 } from "@/lib/hire/rules";
+import {
+  activateExecutiveRule,
+  approveExecutiveRule,
+  createExecutiveDraftRule,
+  disableExecutiveRule,
+  listExecutiveRules,
+  retireExecutiveRule,
+} from "@/lib/executive/rules";
 
 export const runtime = "nodejs";
 
@@ -34,11 +42,12 @@ const FARE_TABLE_DISTANCES_KM = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 
 export async function GET(req: Request) {
   try {
     await requireReviewer(req, "finance");
-    const [rules, activeRule, catalogue, hireRules] = await Promise.all([
+    const [rules, activeRule, catalogue, hireRules, executiveRules] = await Promise.all([
       listCityRideRules(),
       getActiveCityRideRule(),
       listServiceCatalogue(),
       listHireRules(),
+      listExecutiveRules(),
     ]);
     const tariff = activeRule ? parseCityRideTariff(activeRule.parametersJson) : DRAFT_CITY_RIDE_PILOT;
     const sevenKm = calculateCityRideFare(tariff, 7_000);
@@ -58,6 +67,7 @@ export async function GET(req: Request) {
     return financeJsonResponse({
       rules,
       hireRules,
+      executiveRules,
       activeRule: activeRule ? {
         id: activeRule.id, version: activeRule.version, parametersJson: activeRule.parametersJson,
         approvedBy: activeRule.approvedBy, activatedAt: activeRule.activatedAt?.toISOString() ?? null,
@@ -152,6 +162,43 @@ export async function POST(req: Request) {
       if (action === "hire_disable") return financeJsonResponse({ rule: await disableHireRule(hireRuleId, actor) });
       if (action === "hire_retire") return financeJsonResponse({ rule: await retireHireRule(hireRuleId, actor) });
       return Response.json({ error: "Unknown Hire pricing action.", code: "INVALID_ACTION" }, { status: 400, headers: { "Cache-Control": "no-store" } });
+    }
+
+    // Mireli Executive tariff actions (service "executive"): same lifecycle as City Ride.
+    if (typeof action === "string" && action.startsWith("executive_")) {
+      if (action === "executive_create_draft") {
+        const parameters = body.parameters && typeof body.parameters === "object" && !Array.isArray(body.parameters)
+          ? body.parameters
+          : {
+              perKmRateMinor: body.perKmRateMinor,
+              minimumDriverFareMinor: body.minimumDriverFareMinor,
+              accessFeeBps: body.accessFeeBps,
+              minimumAccessFeeMinor: body.minimumAccessFeeMinor,
+              roundingIncrementMinor: body.roundingIncrementMinor,
+            };
+        try {
+          const rule = await createExecutiveDraftRule({
+            parameters,
+            note: typeof body.note === "string" ? body.note : undefined,
+            actor,
+          });
+          return financeJsonResponse({ rule });
+        } catch (error) {
+          if (error instanceof RangeError) {
+            return Response.json({ error: error.message, code: "INVALID_TARIFF" }, { status: 400, headers: { "Cache-Control": "no-store" } });
+          }
+          throw error;
+        }
+      }
+      const executiveRuleId = typeof body.ruleId === "string" ? body.ruleId : "";
+      if (!executiveRuleId) {
+        return Response.json({ error: "Choose an Executive tariff first.", code: "RULE_REQUIRED" }, { status: 400, headers: { "Cache-Control": "no-store" } });
+      }
+      if (action === "executive_approve") return financeJsonResponse({ rule: await approveExecutiveRule(executiveRuleId, actor) });
+      if (action === "executive_activate") return financeJsonResponse({ rule: await activateExecutiveRule(executiveRuleId, actor) });
+      if (action === "executive_disable") return financeJsonResponse({ rule: await disableExecutiveRule(executiveRuleId, actor) });
+      if (action === "executive_retire") return financeJsonResponse({ rule: await retireExecutiveRule(executiveRuleId, actor) });
+      return Response.json({ error: "Unknown Executive pricing action.", code: "INVALID_ACTION" }, { status: 400, headers: { "Cache-Control": "no-store" } });
     }
 
     const ruleId = typeof body.ruleId === "string" ? body.ruleId : "";
