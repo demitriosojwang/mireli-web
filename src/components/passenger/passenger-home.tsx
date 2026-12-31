@@ -178,12 +178,14 @@ export function PassengerHome() {
   const homePlace = savedPlaceFor(savedPlaces, "home");
   const workPlace = savedPlaceFor(savedPlaces, "work");
 
-  // Only the services the API reports as ready are shown; every one of them
-  // has a working page behind it.
-  const readyServices = useMemo(
-    () => services.filter((service) => service.available && SERVICE_LINKS[service.key]),
-    [services],
-  );
+  // Only the services the API reports as ready are shown, and in a fixed
+  // order: Ride is the primary action, then the station and airport services.
+  const readyServices = useMemo(() => {
+    const order = Object.keys(SERVICE_LINKS);
+    return services
+      .filter((service) => service.available && SERVICE_LINKS[service.key])
+      .sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+  }, [services]);
 
   useEffect(() => {
     let cancelled = false;
@@ -287,46 +289,30 @@ export function PassengerHome() {
           )}
         </form>
 
-        <div className="mt-7 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,22.5rem)] lg:gap-8">
-          <section aria-labelledby="services-title">
-            <h2 id="services-title" className="text-lg font-bold tracking-tight">
-              Services
-            </h2>
-            <div className="mt-3 flex flex-wrap gap-2.5 sm:gap-3">
-              {readyServices.map((service) => {
-                const link = SERVICE_LINKS[service.key];
-                const Icon = link.icon;
-                return (
-                  <Link
-                    key={service.key}
-                    href={link.href}
-                    aria-label={service.name}
-                    className="flex min-h-20 min-w-20 flex-1 basis-20 flex-col items-center justify-center gap-1.5 rounded-2xl bg-secondary px-2 text-center text-[11px] font-semibold leading-tight text-secondary-foreground transition-colors hover:bg-secondary/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:min-w-24"
-                  >
-                    <Icon className="size-[22px]" strokeWidth={1.8} aria-hidden />
-                    <span>{link.label}</span>
-                  </Link>
-                );
-              })}
-            </div>
-          </section>
+        <section aria-labelledby="services-title" className="mt-7">
+          <h2 id="services-title" className="text-lg font-bold tracking-tight">
+            Services
+          </h2>
+          <div className="mt-3 grid max-w-md grid-cols-3 gap-2.5 sm:max-w-lg sm:gap-3">
+            {readyServices.map((service) => {
+              const link = SERVICE_LINKS[service.key];
+              const Icon = link.icon;
+              return (
+                <Link
+                  key={service.key}
+                  href={link.href}
+                  aria-label={service.name}
+                  className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-2xl bg-secondary px-2 text-center text-xs font-semibold leading-tight text-secondary-foreground transition-colors hover:bg-secondary/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:min-h-24"
+                >
+                  <Icon className="size-[22px]" strokeWidth={1.8} aria-hidden />
+                  <span>{link.label}</span>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
 
-          <div className="space-y-6">
-            <section aria-labelledby="sgr-card-title" className="relative overflow-hidden rounded-3xl bg-[#032e51] p-5 text-white shadow-sm sm:p-6">
-              <TrainFront className="pointer-events-none absolute -bottom-3 -right-2 size-28 text-white/10" strokeWidth={1.4} aria-hidden />
-              <h2 id="sgr-card-title" className="text-2xl font-extrabold tracking-tight">
-                SGR transfers
-              </h2>
-              <p className="mt-1 text-sm text-white/75">Book your transfer before you travel.</p>
-              <Link
-                href="/sgr"
-                className="relative mt-4 inline-flex min-h-11 items-center gap-1.5 rounded-xl text-sm font-bold text-white underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-              >
-                Book SGR transfer <ArrowRight className="size-4" aria-hidden />
-              </Link>
-            </section>
-
-            <section aria-labelledby="saved-places-title">
+        <section aria-labelledby="saved-places-title" className="mt-7 max-w-md sm:max-w-lg">
               <div className="flex items-center justify-between gap-2">
                 <h2 id="saved-places-title" className="text-lg font-bold tracking-tight">
                   Saved places
@@ -383,10 +369,7 @@ export function PassengerHome() {
                   );
                 })}
               </div>
-              <p className="mt-2 text-[11px] text-muted-foreground">Saved on this device only — never uploaded until you book.</p>
-            </section>
-          </div>
-        </div>
+        </section>
       </main>
 
       <SiteNav />
