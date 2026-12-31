@@ -45,9 +45,12 @@ export default function ShareTripPage() {
   }, [token]);
 
   useEffect(() => {
-    void load();
+    const first = window.setTimeout(() => void load(), 0);
     const id = window.setInterval(() => void load(), 5000);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(id);
+    };
   }, [load]);
 
   const fresh = view?.position && Date.now() - new Date(view.position.recordedAt).getTime() <= STALE_MS;
