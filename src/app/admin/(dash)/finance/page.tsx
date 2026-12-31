@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useAdminData } from "@/components/admin/use-admin-data";
+import { ApproverSelect } from "@/components/admin/approver-select";
 import { StatCard } from "@/components/admin/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -365,7 +366,7 @@ type SettlementRow = {
 
 function SettlementsTab() {
   const { toast } = useToast();
-  const { data, refresh } = useAdminData<{ settlements: SettlementRow[] }>("/api/admin/finance/settlements");
+  const { data, refresh } = useAdminData<{ settlements: SettlementRow[]; approvers: string[] }>("/api/admin/finance/settlements");
   const [phones, setPhones] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<{ period: string; figures: { distributableMinor: number; companyCashMinor: number }; distributions: { name: string; amountMinor: number }[]; canDistribute: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -453,10 +454,16 @@ function SettlementsTab() {
                 ))}
               </div>
               {settlement.status === "closed" && (
-                <div className="flex flex-wrap items-center gap-1">
-                  <input value={approver} onChange={(event) => setApprover(event.target.value)} placeholder="Second approver email" className="w-52 rounded border px-2 py-1 text-xs" aria-label="Second approver email" />
+                <div className="flex flex-wrap items-center gap-2">
+                  <ApproverSelect
+                    value={approver}
+                    onChange={setApprover}
+                    approvers={data?.approvers ?? []}
+                    disabled={busy}
+                    label="Countersigned by"
+                  />
                   <Button size="sm" variant="outline" disabled={busy || approver.length < 5} onClick={() => run({ action: "approve", id: settlement.id, secondApproverEmail: approver, providerFundsVerified: true }, "Distribution approved")}>
-                    Approve
+                    Approve distribution
                   </Button>
                 </div>
               )}

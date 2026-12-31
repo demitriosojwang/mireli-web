@@ -27,7 +27,7 @@ export async function POST(req: Request) {
     } catch {
       throw new DriverError(400, "INVALID_JSON", "Invalid request body.");
     }
-    const quote = await createCityRideQuote({ distanceMeters: body.distanceMeters, distanceKm: body.distanceKm });
+    const quote = await createCityRideQuote({ distanceMeters: body.distanceMeters, distanceKm: body.distanceKm, tier: body.tier });
     return Response.json({ quote }, { status: 201, headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);

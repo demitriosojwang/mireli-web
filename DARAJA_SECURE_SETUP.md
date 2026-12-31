@@ -21,8 +21,10 @@ portal). `FS-KYC-Monetized` is PENDING and **must not be used**. Reversals stay 
 > are still unset. Add the initiator from the M-Pesa Org portal, then enable the two B2C gates.
 > `/usr/local/bin/mireli-start` now also allowlists `MPESA_MODE`, `MPESA_APPROVED_PRODUCTS`,
 > `MPESA_B2C_PRODUCT_APPROVED`. Reversals stay disabled; FS-KYC-Monetized stays unused.
-> Any Daraja value that was pasted into chat/email should be rotated on the portal and re-entered
-> with `scripts/daraja-secrets-prompt.ps1`.
+> **Owner decision (31 Dec 2026):** the existing Daraja credentials stay in use; no rotation is
+> required as long as they are never exposed on GitHub. Store or re-enter values only through the
+> backend-only secret mechanism (`scripts/daraja-secrets-prompt.ps1` or
+> `scripts/merge-daraja-secret.mjs`) and never commit a secret value to the repository.
 >
 > **31 Dec 2026 driver staging:** `mireliapi` activated with restricted B2C, balance and transaction-status API roles. The operator generated the production security credential using Safaricom Daraja and staged it through `scripts/stage-driver-daraja.ps1`; AWS confirmed four scoped keys changed. Passenger keys were preserved and `MPESA_LIVE_PAYOUTS_ENABLED=false`. This is credential storage, not verified live withdrawal readiness. Use `scripts/check-driver-daraja-runtime.ps1` for the redacted VM readback. The local release candidate requires separate founder M-Pesa approval (`MIRELI_FOUNDER_MPESA_PAYOUTS_ENABLED=true`) before any live founder disbursement; keep it unset for driver-only release. Deploy and verify the candidate before enabling driver payouts.
 
@@ -49,9 +51,9 @@ gates still apply independently.
 
 ## 2. Before you start (operator: Mohammed)
 
-- [ ] Treat any Daraja value previously pasted into chat, email or a ticket as compromised.
-      Rotate Consumer Key, Consumer Secret, Passkey and initiator/security credential on the
-      Daraja portal first; enter only the **new** values below.
+- [ ] Owner decision: existing Daraja credentials remain valid; **rotation is not required**
+      as long as they are not committed to GitHub. Verify no secret value is tracked or staged
+      before any commit, and use `scripts/daraja-secrets-prompt.ps1` for any future secret entry.
 - [ ] Open a browser terminal on a trusted admin machine and authenticate:
       `aws login --profile mireli` (sessions are short-lived; re-run if it expires mid-task).
 - [ ] Verify the exact CLI identity — do not assume:
@@ -67,7 +69,7 @@ gates still apply independently.
 - [ ] Never run `cat /etc/mireli/runtime.env`, never print the Secrets Manager payload, never put
       secret values on a shell command line (they leak to process lists and shell history).
 
-## 3. Stage 1 — store the rotated credentials (no live money movement)
+## 3. Stage 1 - store credentials securely (no live money movement)
 
 Choose **one** backend path. Path A is recommended for production.
 
@@ -160,9 +162,9 @@ the file atomically with mode `0600`. On Windows use the wrapper with
 | `MPESA_MODE` | no | `mock` in Stage 1; `live` only in Stage 2 |
 | `MPESA_ENVIRONMENT` | no | `production` (`api.safaricom.co.ke`) |
 | `MPESA_SHORTCODE` | no | `7106604` (corporate shortcode) |
-| `MPESA_CONSUMER_KEY` | **yes** | rotated Daraja app consumer key |
-| `MPESA_CONSUMER_SECRET` | **yes** | rotated Daraja app consumer secret |
-| `MPESA_PASSKEY` | **yes** | rotated Lipa na M-Pesa Online passkey |
+| `MPESA_CONSUMER_KEY` | **yes** | Daraja app consumer key |
+| `MPESA_CONSUMER_SECRET` | **yes** | Daraja app consumer secret |
+| `MPESA_PASSKEY` | **yes** | Lipa na M-Pesa Online passkey |
 | `MPESA_CALLBACK_BASE_URL` | no | `https://mireli.online` (public HTTPS) |
 | `MPESA_APPROVED_PRODUCTS` | no | six non-B2C products (see table in §1); B2C stays separately gated |
 | `MPESA_B2C_PRODUCT_APPROVED` | no | `false` in Stage 1; `true` only in Stage 2 after approval |

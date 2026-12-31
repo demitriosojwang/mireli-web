@@ -65,7 +65,7 @@ export default function CreditsPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-background">
-      <SiteHeader subtitle="Travel credits" />
+      <SiteHeader subtitle="Travel credits" showAccount={false} />
       <main className="mx-auto w-full max-w-md flex-1 px-4 pb-8 sm:max-w-2xl sm:px-6 lg:max-w-4xl xl:max-w-5xl">
         {/* Balance card with the gradient accent bar */}
         <Card className="overflow-hidden">

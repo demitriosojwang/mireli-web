@@ -11,9 +11,12 @@ import { ProfileChip, SignInLink, initials } from "@/components/app/profile-chip
 import { MireliMark } from "@/components/logo";
 import { cn } from "@/lib/utils";
 
-/** Rounded brand tile — the official Mireli mark, like the app icon. */
+/**
+ * The official Mireli mark, unboxed — it keeps its own whitespace from the
+ * logo art rather than being cropped into a rounded-square tile.
+ */
 export function LogoTile({ size = "md" }: { size?: "sm" | "md" | "lg" }) {
-  const dims = size === "lg" ? "size-20 rounded-2xl" : size === "sm" ? "size-8 rounded-lg" : "size-10 rounded-xl";
+  const dims = size === "lg" ? "h-16" : size === "sm" ? "h-6" : "h-8";
   return <MireliMark className={dims} />;
 }
 
@@ -22,7 +25,14 @@ export function LogoTile({ size = "md" }: { size?: "sm" | "md" | "lg" }) {
  * + Info button. Matches the original app chrome. No auth in the flow —
  * the platform starts a guest session silently on first visit.
  */
-export function SiteHeader({ subtitle = "Passenger rides" }: { subtitle?: string }) {
+export function SiteHeader({
+  subtitle = "Passenger rides",
+  showAccount = true,
+}: {
+  subtitle?: string;
+  /** False when the page also renders the bottom nav, which owns Account/sign-in. */
+  showAccount?: boolean;
+}) {
   const [aboutOpen, setAboutOpen] = useState(false);
   const { me, refresh } = useMe();
   // Login is optional: the link appears only for guests who have not claimed
@@ -45,10 +55,12 @@ export function SiteHeader({ subtitle = "Passenger rides" }: { subtitle?: string
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {me?.passenger && !me.passenger.isGuest ? (
-            <ProfileChip me={me} onRefresh={refresh} />
-          ) : (
-            showSignIn && <SignInLink />
+          {showAccount && (
+            me?.passenger && !me.passenger.isGuest ? (
+              <ProfileChip me={me} onRefresh={refresh} />
+            ) : (
+              showSignIn && <SignInLink />
+            )
           )}
           <button
             onClick={() => setAboutOpen(true)}
@@ -160,10 +172,12 @@ export function SiteFooter({ airportTransfers = false }: { airportTransfers?: bo
     >
       <div className="mx-auto w-full max-w-md px-4 py-2 text-center text-[10px] text-muted-foreground sm:max-w-2xl sm:px-6 lg:max-w-4xl xl:max-w-5xl">
         {airportTransfers ? "Mireli · Kenya" : "Mireli · Kenya · availability is confirmed before checkout"}
-        <div className="mt-1 flex items-center justify-center gap-3">
+        <div className="mt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
           <SupportEmailLink />
           <Link href="/terms" className="underline underline-offset-2">Terms</Link>
           <Link href="/privacy" className="underline underline-offset-2">Privacy</Link>
+          <Link href="/cookies" className="underline underline-offset-2">Cookies</Link>
+          <Link href="/refunds" className="underline underline-offset-2">Refunds</Link>
         </div>
       </div>
     </footer>

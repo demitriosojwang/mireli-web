@@ -30,6 +30,7 @@ import {
   type ServiceCatalogueState,
 } from "@/lib/services/catalogue";
 import { lockCityRideRow, lockCityRideRules } from "@/lib/city-rides/row-lock";
+import { CITY_RIDE_TIER_KEYS, cityRideTierService } from "@/lib/city-rides/tiers";
 
 export const CITY_RIDE_RULE_SERVICE = "city_ride";
 export const CITY_RIDE_CATALOGUE_KEY = "ride";
@@ -83,7 +84,7 @@ function serializeRule(rule: {
 
 function serializeQuote(quote: {
   id: string; reference: string; service: string; ruleId: string; ruleVersion: number;
-  parametersJson: string; currency: string; distanceMeters: number;
+  parametersJson: string; currency: string; tier?: string; distanceMeters: number;
   distanceChargeMinor: number; minimumApplied: boolean; driverFareMinor: number;
   accessFeeBeforeRoundingMinor: number; accessFeeMinor: number; totalMinor: number;
   status: string; validUntil: Date; createdAt: Date; confirmedAt: Date | null;
@@ -92,6 +93,7 @@ function serializeQuote(quote: {
     id: quote.id,
     reference: quote.reference,
     service: quote.service,
+    tier: quote.tier ?? "standard",
     ruleId: quote.ruleId,
     ruleVersion: quote.ruleVersion,
     currency: quote.currency,
@@ -114,7 +116,7 @@ type CityRideBookingRow = {
   passengerName: string; passengerPhone: string; pickupLabel: string;
   pickupLat: number | null; pickupLng: number | null;
   dropoffLabel: string; dropoffLat: number | null; dropoffLng: number | null;
-  distanceMeters: number; ruleId: string; ruleVersion: number;
+  tier: string; distanceMeters: number; ruleId: string; ruleVersion: number;
   driverFareMinor: number; accessFeeMinor: number; totalMinor: number;
   currency: string; status: string; paymentStatus: string; driverId: string | null;
   paymentReference: string | null; paidAt: Date | null; completedAt: Date | null;
@@ -131,6 +133,7 @@ function serializeBooking(booking: CityRideBookingRow) {
     passengerPhone: booking.passengerPhone,
     pickup: { label: booking.pickupLabel, lat: booking.pickupLat, lng: booking.pickupLng },
     dropoff: { label: booking.dropoffLabel, lat: booking.dropoffLat, lng: booking.dropoffLng },
+    tier: booking.tier,
     distanceMeters: booking.distanceMeters,
     ruleId: booking.ruleId,
     ruleVersion: booking.ruleVersion,
@@ -411,12 +414,36 @@ function idempotentBooking(existing: CityRideBookingRow, passengerId: string) {
 export async function createCityRideQuote(input: {
   distanceMeters?: unknown;
   distanceKm?: unknown;
+  tier?: unknown;
   now?: Date;
 }) {
   const entry = await db.serviceCatalogueEntry.findUnique({ where: { key: CITY_RIDE_CATALOGUE_KEY } });
   if (!entry || !isServicePubliclyAvailable(entry)) {
     throw new DriverError(503, "SERVICE_UNAVAILABLE", "Mireli Ride is not open for public bookings yet.");
   }
+  // Optional priced tier. A tier is quotable only when its catalogue row is
+  // enabled AND its own approved active tariff exists; anything else falls
+  // back to the standard tariff rather than inventing a price.
+  let tierKey = "standard";
+  if (input.tier !== undefined && input.tier !== null && input.tier !== "") {
+    if (typeof input.tier !== "string" || !CITY_RIDE_TIER_KEYS.includes(input.tier as never)) {
+      throw new DriverError(400, "INVALID_TIER", "Unknown City Ride tier.");
+    }
+    if (input.tier !== "standard") {
+      const [tierRow, tierRule] = await Promise.all([
+        db.cityRideTier.findUnique({ where: { key: input.tier } }),
+        db.fareRule.findFirst({
+          where: { service: cityRideTierService(input.tier), status: "approved", active: true },
+          orderBy: { version: "desc" },
+        }),
+      ]);
+      if (!tierRow?.enabled || !tierRule) {
+        throw new DriverError(409, "TIER_UNAVAILABLE", "That ride tier is not available right now.");
+      }
+      tierKey = input.tier;
+    }
+  }
+  const service = cityRideTierService(tierKey);
   let distanceMeters: number;
   try {
     if (input.distanceMeters !== undefined) {
@@ -440,7 +467,7 @@ export async function createCityRideQuote(input: {
   const saved = await db.$transaction(async (tx) => {
     await lockCityRideRules(tx, true);
     const rule = await tx.fareRule.findFirst({
-      where: { service: CITY_RIDE_RULE_SERVICE, status: "approved", active: true },
+      where: { service, status: "approved", active: true },
       orderBy: { version: "desc" },
     });
     if (!rule) {
@@ -461,11 +488,12 @@ export async function createCityRideQuote(input: {
     const quote = await tx.fareQuote.create({
       data: {
         reference: `CRQ-${randomBytes(5).toString("hex").toUpperCase()}`,
-        service: CITY_RIDE_RULE_SERVICE,
+        service,
         ruleId: rule.id,
         ruleVersion: rule.version,
         parametersJson: rule.parametersJson,
         currency: quotedFare.currency,
+        tier: tierKey,
         distanceMeters,
         distanceChargeMinor: quotedFare.distanceChargeMinor,
         minimumApplied: quotedFare.minimumApplied,
@@ -543,7 +571,7 @@ export async function createCityRideBooking(input: {
       }
       await lockCityRideRow(tx, "FareQuote", input.quoteId as string);
       const quote = await tx.fareQuote.findUnique({ where: { id: input.quoteId as string } });
-      if (!quote || quote.service !== CITY_RIDE_RULE_SERVICE) {
+      if (!quote || ![CITY_RIDE_RULE_SERVICE, ...CITY_RIDE_TIER_KEYS.filter((key) => key !== "standard").map(cityRideTierService)].includes(quote.service)) {
         throw new DriverError(404, "QUOTE_NOT_FOUND", "Quote not found.");
       }
       if (quote.status !== "quoted") {
@@ -557,7 +585,7 @@ export async function createCityRideBooking(input: {
         throw new DriverError(503, "SERVICE_UNAVAILABLE", "Mireli Ride is not open for public bookings yet.");
       }
       const rule = await tx.fareRule.findUnique({ where: { id: quote.ruleId } });
-      if (!rule || rule.service !== CITY_RIDE_RULE_SERVICE || rule.status !== "approved" || !rule.active ||
+      if (!rule || rule.service !== quote.service || rule.status !== "approved" || !rule.active ||
           rule.version !== quote.ruleVersion || rule.parametersJson !== quote.parametersJson) {
         throw new DriverError(409, "TARIFF_CHANGED", "The active tariff changed. Request a new quote.");
       }
@@ -582,6 +610,7 @@ export async function createCityRideBooking(input: {
           dropoffLat,
           dropoffLng,
           distanceMeters: quote.distanceMeters,
+          tier: quote.tier,
           ruleId: quote.ruleId,
           ruleVersion: quote.ruleVersion,
           parametersJson: quote.parametersJson,

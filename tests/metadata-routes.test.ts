@@ -61,6 +61,18 @@ describe("public crawler metadata", () => {
         changeFrequency: "yearly",
         priority: 0.3,
       },
+      {
+        url: "https://mirelisgr.duckdns.org/cookies",
+        lastModified: expect.any(Date),
+        changeFrequency: "yearly",
+        priority: 0.3,
+      },
+      {
+        url: "https://mirelisgr.duckdns.org/refunds",
+        lastModified: expect.any(Date),
+        changeFrequency: "yearly",
+        priority: 0.3,
+      },
     ]);
     expect(robots()).toEqual({
       rules: {

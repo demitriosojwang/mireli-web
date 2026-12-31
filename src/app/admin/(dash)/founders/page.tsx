@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { useAdminData } from "@/components/admin/use-admin-data";
+import { ApproverSelect } from "@/components/admin/approver-select";
 import { api } from "@/lib/client";
 import { formatKshMinor } from "@/lib/city-ride-pricing";
 import { AlertTriangle, CalendarDays, CheckCircle2, RefreshCw, Users, Wallet } from "lucide-react";
@@ -98,6 +99,7 @@ type FoundersData = {
   statements: Statement[];
   founders: { key: FounderKey; name: string; shareBps: number }[];
   defaults: { retentionBps: number; disbursementDay: number };
+  approvers: string[];
   schedule: { dayOfMonth: number; phase: string; disbursementDay: number; approvalDay: number };
   gates: { automationSchedulerEnabled: boolean; autoDisbursementsEnabled: boolean; livePayoutsEnabled: boolean };
 };
@@ -109,10 +111,11 @@ const PHASE_LABELS: Record<string, string> = {
   disbursement: "Disbursement day reached",
 };
 
-function BeneficiaryCard({ founder, row, secondApprover, busy, onAction }: {
+function BeneficiaryCard({ founder, row, secondApprover, approvers, busy, onAction }: {
   founder: { key: FounderKey; name: string };
   row: Beneficiary | undefined;
   secondApprover: string;
+  approvers: string[];
   busy: boolean;
   onAction: (body: Record<string, unknown>, title: string) => Promise<void>;
 }) {
@@ -312,8 +315,13 @@ export default function AdminFounders() {
         <Card>
           <CardHeader><CardTitle className="text-base">Second approver</CardTitle></CardHeader>
           <CardContent className="space-y-2 text-xs">
-            <p className="text-muted-foreground">Enter the listed administrator email for approvals. One founder cannot approve their own change alone.</p>
-            <input value={secondApprover} onChange={(event) => setSecondApprover(event.target.value)} placeholder="second.approver@mireli.test" className="w-full rounded border px-2 py-1.5 text-sm" aria-label="Second approver email" />
+            <p className="text-muted-foreground">Pick the other listed administrator who countersigns your changes. You cannot approve your own change alone.</p>
+            <ApproverSelect
+              value={secondApprover}
+              onChange={setSecondApprover}
+              approvers={data.approvers}
+              label="Second approver"
+            />
             <div className="space-y-2">
               {data.policies.map((policy) => (
                 <div key={policy.id} className={`rounded-lg border p-2 ${policy.active ? "border-emerald-300 bg-emerald-50/60" : ""}`}>
@@ -350,6 +358,7 @@ export default function AdminFounders() {
             founder={founder}
             row={data.beneficiaries.find((beneficiary) => beneficiary.founderKey === founder.key)}
             secondApprover={secondApprover}
+            approvers={data.approvers}
             busy={busy}
             onAction={run}
           />

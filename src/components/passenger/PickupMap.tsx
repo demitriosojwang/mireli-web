@@ -502,7 +502,7 @@ export default function PickupMap({
     map.addLayer({
       id: routeLayer, type: "line", source: routeLayer,
       layout: { "line-cap": "round", "line-join": "round" },
-      paint: { "line-color": "#146947", "line-width": 5 },
+      paint: { "line-color": "#0b6b5f", "line-width": 5 },
     });
     return () => {
       if (mapRef.current !== map) return;

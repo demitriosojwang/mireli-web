@@ -40,6 +40,7 @@ import {
 } from "./settlement";
 import { bankPayoutReadiness, resolveBankPayoutConfig } from "./bank-payout";
 import { maskAccount, maskPhone } from "./shared";
+import { isApprover, mergeApprovers } from "./approvers";
 
 type Actor = { id: string; name: string; identifier?: string };
 
@@ -49,23 +50,16 @@ function actorIdentity(actor: Actor): string {
 
 const SYSTEM_ACTOR: Actor = { id: "system", name: "Monthly settlement engine", identifier: "system" };
 
+/** Every email allowed to countersign, from the staff env lists and the legacy DB list. */
 async function listedAdministrators(): Promise<string[]> {
   const platform = await db.platformConfig.findUnique({ where: { id: "main" }, select: { adminEmails: true } });
-  if (!platform) return [];
-  try {
-    const parsed = JSON.parse(platform.adminEmails);
-    return Array.isArray(parsed)
-      ? parsed.filter((value): value is string => typeof value === "string").map((email) => email.toLowerCase())
-      : [];
-  } catch {
-    return [];
-  }
+  return mergeApprovers(platform?.adminEmails);
 }
 
 async function assertSecondApproval(secondApproverEmail: unknown, actor: Actor) {
   const second = text(secondApproverEmail, "Second approver", 5, 200).toLowerCase();
   const admins = await listedAdministrators();
-  if (!admins.includes(second)) {
+  if (!isApprover(admins, second)) {
     throw new DriverError(403, "SECOND_APPROVER_REQUIRED", "The second approver must be a listed Mireli administrator.");
   }
   if (second === actorIdentity(actor)) {
