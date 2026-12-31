@@ -593,6 +593,8 @@ model MpesaTransaction {
   airportTransfer   AirportTransfer? @relation(fields: [airportTransferId], references: [id], onDelete: Restrict)
   cityRideBookingId String?
   cityRideBooking   CityRideBooking? @relation(fields: [cityRideBookingId], references: [id], onDelete: Restrict)
+  serviceRequestId  String?
+  serviceRequest    ServiceRequest? @relation(fields: [serviceRequestId], references: [id], onDelete: Restrict)
   phone             String
   amount            Int
   checkoutRequestId String    @unique
@@ -1179,4 +1181,35 @@ model CityRidePosition {
   updatedAt  DateTime @updatedAt
 
   @@index([driverId, recordedAt])
+}
+
+// Bespoke services: request -> quote -> accept.
+// Events, Tours, Business, Partners, Intercity and Delivery are arranged by
+// quotation rather than a fixed tariff. A customer submits one request, an
+// operator quotes it, and the customer accepts the quote before it is scheduled.
+model ServiceRequest {
+  id           String    @id @default(cuid())
+  reference    String    @unique
+  service      String    // events | tours | business | partners | intercity | delivery
+  passengerId  String?
+  contactName  String
+  contactPhone String
+  contactEmail String?
+  detailsJson  String    @default("{}")
+  status       String    @default("submitted") // submitted | quoted | accepted | declined | cancelled | completed
+  quotedMinor  Int?
+  quoteNote    String?
+  quotedBy     String?
+  quotedAt     DateTime?
+  acceptedAt   DateTime?
+  customerNote String?
+  paymentStatus    String    @default("unpaid") // unpaid | paid | refunded
+  paymentReference String?
+  paidAt           DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  mpesaTransactions MpesaTransaction[]
+
+  @@index([service, status, createdAt])
+  @@index([passengerId, createdAt])
 }

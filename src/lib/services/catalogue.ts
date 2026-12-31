@@ -42,12 +42,12 @@ export const SERVICE_DEFINITIONS: readonly ServiceDefinition[] = [
   { key: "hire", name: "Mireli Hire", description: "Hourly and full-day chauffeured vehicles with included kilometres.", rolloutPhase: 2, implemented: true },
   { key: "shuttle", name: "Mireli Shuttle", description: "Scheduled shared vehicle routes sold per seat with stops, capacity and occupancy.", rolloutPhase: 3, implemented: false },
   { key: "executive", name: "Mireli Executive", description: "Premium transfers priced on their own approved tariff.", rolloutPhase: 3, implemented: true },
-  { key: "events", name: "Mireli Events", description: "Group transport with multiple vehicles and custom quotations.", rolloutPhase: 2, implemented: false },
-  { key: "tours", name: "Mireli Tours", description: "Excursions, tourism itineraries and approved tour operator packages.", rolloutPhase: 3, implemented: false },
-  { key: "business", name: "Mireli Business", description: "Company accounts, staff transport, approvals, spending limits, invoices and reporting.", rolloutPhase: 3, implemented: false },
-  { key: "partners", name: "Mireli Partners", description: "Hotel, Airbnb and travel-agency booking links, QR codes and referral reconciliation.", rolloutPhase: 2, implemented: false },
-  { key: "intercity", name: "Mireli Intercity", description: "Licensed operator schedules, ticket availability and seat reservations.", rolloutPhase: 4, implemented: false },
-  { key: "delivery", name: "Mireli Delivery", description: "Permitted parcel and document booking, delivery confirmation and tracking.", rolloutPhase: 4, implemented: false },
+  { key: "events", name: "Mireli Events", description: "Group transport with multiple vehicles and a quotation.", rolloutPhase: 2, implemented: true },
+  { key: "tours", name: "Mireli Tours", description: "Excursions and tourism itineraries, quoted per trip.", rolloutPhase: 3, implemented: true },
+  { key: "business", name: "Mireli Business", description: "Company accounts and staff transport, quoted per contract.", rolloutPhase: 3, implemented: true },
+  { key: "partners", name: "Mireli Partners", description: "Hotel, Airbnb and travel-agency referrals, quoted per agreement.", rolloutPhase: 2, implemented: true },
+  { key: "intercity", name: "Mireli Intercity", description: "Intercity travel, quoted per journey request.", rolloutPhase: 4, implemented: true },
+  { key: "delivery", name: "Mireli Delivery", description: "Parcel and document delivery, quoted per request.", rolloutPhase: 4, implemented: true },
   { key: "fleet", name: "Mireli Fleet", description: "Operator vehicle and driver management, scheduling, utilisation and earnings analytics.", rolloutPhase: 4, implemented: false },
 ] as const;
 
