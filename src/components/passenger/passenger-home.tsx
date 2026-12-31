@@ -161,7 +161,7 @@ type ServiceTile = {
 
 const TILES: ServiceTile[] = [
   { key: "ride", label: "Ride", icon: CarFront, href: "/ride" },
-  { key: "reserve", label: "Reserve", icon: CalendarClock, planned: true },
+  { key: "reserve", label: "Reserve", icon: CalendarClock, href: "/ride" },
   { key: "sgr", label: "SGR", icon: TrainFront, href: "/sgr" },
   { key: "airport", label: "Airport", icon: Plane, href: "/sgr?type=airport" },
   { key: "hire", label: "Hire", icon: Clock3, planned: true },
