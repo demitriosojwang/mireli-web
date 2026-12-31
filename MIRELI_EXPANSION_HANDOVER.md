@@ -378,3 +378,57 @@ and the `MIRELI_BANK_PAYOUT*` flags.
    versioned pricing tables; keep unbuilt services disabled.
 6. Legal/regulatory checks (NTSA, insurance, ODPC, taxation, tourism, parcel)
    and founder-distribution/approval workflow updates remain owner actions.
+
+## Checkpoint 4 — visual review (31 Dec 2026)
+
+Cofounder's `Mireli_City_Rides_Breakdown.xlsx` was checked: KSh 100/km,
+KSh 250 minimum driver fare, additive 8% access fee with KSh 50 minimum,
+rounded up to KSh 10 (7 km = KSh 700 driver + KSh 60 Mireli = KSh 760
+customer total). Those exact parameters remain in the versioned tariff and
+internal finance ledger.
+
+Customer-facing changes for the Bolt/Uber-style booking flow:
+- `src/components/passenger/city-ride-client.tsx` no longer shows any fare
+  breakdown, access fee or driver-fare line, and has no distance/km input.
+  Pickup auto-fills from device location ("Current location", with a re-locate
+  button); typing a destination looks up suggestions automatically; choosing
+  both places automatically calculates the road route and shows one upfront
+  price ("Your price / Total to pay"), with an estimated travel time and
+  "Request ride". Payment, driver assignment and status follow the existing
+  verified backend flow. Route/address failures show a retry with no manual
+  calculation fallback.
+- `src/app/ride/page.tsx`, `src/lib/services/catalogue.ts` and the
+  `20261229_city_ride_pricing` seed description were updated to match.
+- Driver Android (`DriverCityRides.kt`, `DesignPreviewActivity.kt`) shows the
+  expected payout and the passenger's total paid, with no access-fee wording.
+
+Verification (no live payment, payout, migration or production deploy):
+- `npx prisma generate` (real Postgres schema), `npx tsc --noEmit` = 0,
+  `npm run lint` = 0, `npx vitest run` = 111 files / 706 tests passed.
+- Android `:app:testDemoDebugUnitTest`, `:app:assembleDemoDebug` and
+  `:app:bundleProductionRelease` = BUILD SUCCESSFUL with the existing upload
+  keystore (`A4:61:F4:...:7A:E1:EF`, same as 0.9.27); version 0.9.28,
+  versionCode 40, package `io.github.error302.mireli.driver`.
+- Debug preview APK installed on Galaxy S22 `R5CT62RY8LJ`; design-preview
+  screenshots are clearly labelled as samples with actions disabled.
+- Evidence directory: `deliverables/city-ride-pilot-2026-12-30/`
+  (web-ride desktop/mobile, driver-demo city-rides/wallet,
+  `Mireli-Driver-0.9.28-code40-production-signed.aab`,
+  `Mireli-Driver-0.9.28-demo-code40-debug.apk`, `SHA256SUMS.txt`).
+- AWS read-only check (`--profile mireli`): account `036834403673`,
+  `eu-north-1`, EC2 `i-097df027e02b0708f` running, SSM Online, runtime secret
+  contains live STK/C2B/QR production keys with shortcode 7106604,
+  `MPESA_B2C_PRODUCT_APPROVED=true`, `MPESA_LIVE_PAYOUTS_ENABLED=false`.
+  Nothing on the VM was changed.
+
+Still open — backend product decisions (not UI): priced ride tiers,
+cancel request, rating, masked call/chat, live driver marker/share-trip.
+Owner decision (31 Dec 2026): existing Daraja credentials remain valid — no
+rotation required as long as they are never exposed on GitHub (verified: no
+live Daraja values in tracked files, uncommitted diffs or git history; only
+synthetic fixtures in tests and gitignored local `.env.local` with an OIDC
+token). Live payouts, founder bank distributions, production migration/deploy
+and Stage 2 live release remain gated on the owner's final reviewed approval. Local browser full-flow testing of
+the map-based quote is limited to production/AWS Location on the VM because
+`amazonLocationConfigured()` requires production mode and AWS Location, and
+the local SQLite preview has no Postgres advisory locks.
