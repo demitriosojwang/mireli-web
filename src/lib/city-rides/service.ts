@@ -434,7 +434,9 @@ export async function createCityRideQuote(input: {
     ? "reserve"
     : input.serviceKey === "hire"
       ? "hire"
-      : CITY_RIDE_CATALOGUE_KEY;
+      : input.serviceKey === "executive"
+        ? "executive"
+        : CITY_RIDE_CATALOGUE_KEY;
   const entry = await db.serviceCatalogueEntry.findUnique({ where: { key: catalogueKey } });
   if (!entry || !isServicePubliclyAvailable(entry)) {
     throw new DriverError(
@@ -444,7 +446,9 @@ export async function createCityRideQuote(input: {
         ? "Mireli Reserve is not open for public bookings yet."
         : catalogueKey === "hire"
           ? "Mireli Hire is not open for public bookings yet."
-          : "Mireli Ride is not open for public bookings yet.",
+          : catalogueKey === "executive"
+            ? "Mireli Executive is not open for public bookings yet."
+            : "Mireli Ride is not open for public bookings yet.",
     );
   }
   if (catalogueKey === "hire") {
@@ -479,7 +483,9 @@ export async function createCityRideQuote(input: {
   }
   // Reserve prices off the same approved City Ride tariff; only the catalogue
   // gate and the pickup time differ. No separate Reserve tariff is invented.
-  const service = cityRideTierService(tierKey);
+  // Executive is its own service with its own approved tariff (service
+  // "executive"); it never borrows the City Ride rate.
+  const service = catalogueKey === "executive" ? "executive" : cityRideTierService(tierKey);
   let distanceMeters: number;
   try {
     if (input.distanceMeters !== undefined) {
@@ -608,7 +614,7 @@ export async function createCityRideBooking(input: {
       }
       await lockCityRideRow(tx, "FareQuote", input.quoteId as string);
       const quote = await tx.fareQuote.findUnique({ where: { id: input.quoteId as string } });
-      if (!quote || ![CITY_RIDE_RULE_SERVICE, HIRE_RULE_SERVICE, ...CITY_RIDE_TIER_KEYS.filter((key) => key !== "standard").map(cityRideTierService)].includes(quote.service)) {
+      if (!quote || ![CITY_RIDE_RULE_SERVICE, HIRE_RULE_SERVICE, "executive", ...CITY_RIDE_TIER_KEYS.filter((key) => key !== "standard").map(cityRideTierService)].includes(quote.service)) {
         throw new DriverError(404, "QUOTE_NOT_FOUND", "Quote not found.");
       }
       if (quote.status !== "quoted") {
@@ -617,13 +623,15 @@ export async function createCityRideBooking(input: {
       if (quote.validUntil <= now) {
         throw new DriverError(409, "QUOTE_EXPIRED", "This quote has expired. Request a new quote.");
       }
-      // Gate on the service the quote belongs to: hire, reserve (scheduledFor
-      // set) or ride. Each service has its own catalogue entry.
+      // Gate on the service the quote belongs to: hire, executive, reserve
+      // (scheduledFor set) or ride. Each service has its own catalogue entry.
       const catalogueKey = quote.service === HIRE_RULE_SERVICE
         ? "hire"
-        : quote.scheduledFor
-          ? "reserve"
-          : CITY_RIDE_CATALOGUE_KEY;
+        : quote.service === "executive"
+          ? "executive"
+          : quote.scheduledFor
+            ? "reserve"
+            : CITY_RIDE_CATALOGUE_KEY;
       const entry = await tx.serviceCatalogueEntry.findUnique({ where: { key: catalogueKey } });
       if (!entry || !isServicePubliclyAvailable(entry)) {
         throw new DriverError(
@@ -631,9 +639,11 @@ export async function createCityRideBooking(input: {
           "SERVICE_UNAVAILABLE",
           catalogueKey === "hire"
             ? "Mireli Hire is not open for public bookings yet."
-            : catalogueKey === "reserve"
-              ? "Mireli Reserve is not open for public bookings yet."
-              : "Mireli Ride is not open for public bookings yet.",
+            : catalogueKey === "executive"
+              ? "Mireli Executive is not open for public bookings yet."
+              : catalogueKey === "reserve"
+                ? "Mireli Reserve is not open for public bookings yet."
+                : "Mireli Ride is not open for public bookings yet.",
         );
       }
       const rule = await tx.fareRule.findUnique({ where: { id: quote.ruleId } });

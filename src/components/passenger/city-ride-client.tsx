@@ -43,6 +43,8 @@ export type CityRideInitialRoute = {
   dropoffLabel?: string;
   dropoffLat?: number;
   dropoffLng?: number;
+  /** "executive" switches the quote to the Mireli Executive tariff. */
+  service?: "ride" | "executive";
 };
 
 type CityRideQuote = {
@@ -411,6 +413,7 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
         body: {
           distanceMeters,
           ...(scheduledFor ? { service: "reserve", scheduledFor } : {}),
+          ...(!scheduledFor && initial?.service === "executive" ? { service: "executive" } : {}),
         },
       });
       if (seq !== routeSeq.current) return;
@@ -977,7 +980,7 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
               <div className="mt-4 space-y-3">
                 <VehicleOptionCard
                   category="car"
-                  name={scheduledFor ? "Reserved private ride" : "Private city ride"}
+                  name={scheduledFor ? "Reserved private ride" : initial?.service === "executive" ? "Mireli Executive" : "Private city ride"}
                   selected
                   meta={scheduledFor
                     ? `Pickup ${new Date(scheduledFor).toLocaleString("en-KE", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}`

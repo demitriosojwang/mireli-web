@@ -296,6 +296,38 @@ describe("City Ride quote and booking HTTP path", () => {
     expect(quote.scheduledFor).toBe(when);
   });
 
+  it("prices an Executive quote on its own approved tariff, never the City Ride rate", async () => {
+    h.state.entry = { key: "executive", enabled: true, approvalStatus: "approved" };
+    const cityRule = h.state.rules[0];
+    h.state.rules.push({
+      ...cityRule,
+      id: "rule-exec-1",
+      service: "executive",
+      parametersJson: JSON.stringify({
+        perKmRateMinor: 20_000, minimumDriverFareMinor: 50_000, accessFeeBps: 800,
+        minimumAccessFeeMinor: 5_000, roundingIncrementMinor: 1_000,
+      }),
+    });
+    const response = await postQuote(jsonRequest("https://mireli.test/api/city-rides/quote", {
+      distanceKm: 7,
+      service: "executive",
+    }));
+    expect(response.status).toBe(201);
+    const { quote } = await response.json();
+    // 7 km × KSh 200 = KSh 1,400 driver + 8% (KSh 112 → rounded KSh 120) = KSh 1,520
+    expect(quote).toMatchObject({ service: "executive", driverFareMinor: 140_000, totalMinor: 152_000 });
+  });
+
+  it("keeps Executive closed until the executive catalogue entry is approved and enabled", async () => {
+    h.state.entry = { key: "executive", enabled: false, approvalStatus: "approved" };
+    const response = await postQuote(jsonRequest("https://mireli.test/api/city-rides/quote", {
+      distanceKm: 7,
+      service: "executive",
+    }));
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+  });
+
   it("rejects a Reserve quote with no pickup time or one inside the minimum lead window", async () => {
     h.state.entry = { key: "reserve", enabled: true, approvalStatus: "approved" };
     const missing = await postQuote(jsonRequest("https://mireli.test/api/city-rides/quote", {

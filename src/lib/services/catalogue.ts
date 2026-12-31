@@ -41,7 +41,7 @@ export const SERVICE_DEFINITIONS: readonly ServiceDefinition[] = [
   { key: "reserve", name: "Mireli Reserve", description: "Scheduled private rides with a pickup time you choose.", rolloutPhase: 2, implemented: true },
   { key: "hire", name: "Mireli Hire", description: "Hourly and full-day chauffeured vehicles with included kilometres.", rolloutPhase: 2, implemented: true },
   { key: "shuttle", name: "Mireli Shuttle", description: "Scheduled shared vehicle routes sold per seat with stops, capacity and occupancy.", rolloutPhase: 3, implemented: false },
-  { key: "executive", name: "Mireli Executive", description: "Premium transfers with professional eligible drivers.", rolloutPhase: 3, implemented: false },
+  { key: "executive", name: "Mireli Executive", description: "Premium transfers priced on their own approved tariff.", rolloutPhase: 3, implemented: true },
   { key: "events", name: "Mireli Events", description: "Group transport with multiple vehicles and custom quotations.", rolloutPhase: 2, implemented: false },
   { key: "tours", name: "Mireli Tours", description: "Excursions, tourism itineraries and approved tour operator packages.", rolloutPhase: 3, implemented: false },
   { key: "business", name: "Mireli Business", description: "Company accounts, staff transport, approvals, spending limits, invoices and reporting.", rolloutPhase: 3, implemented: false },

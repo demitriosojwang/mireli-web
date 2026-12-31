@@ -36,6 +36,7 @@ describe("public service availability (/api/services)", () => {
       // Even a misconfigured row for an unbuilt service must never become public.
       reserve: { enabled: true, approvalStatus: "approved" },
       hire: { enabled: true, approvalStatus: "approved" },
+      executive: { enabled: true, approvalStatus: "approved" },
     }));
 
     const response = await GET();
@@ -51,9 +52,10 @@ describe("public service availability (/api/services)", () => {
     expect(byKey.airport).toMatchObject({ available: false, status: "disabled" });
     expect(byKey.reserve).toMatchObject({ available: true, status: "available" });
     expect(byKey.hire).toMatchObject({ available: true, status: "available" });
+    expect(byKey.executive).toMatchObject({ available: true, status: "available" });
 
-    const unbuilt = body.services.filter((service: { key: string }) => !["sgr", "airport", "ride", "reserve", "hire"].includes(service.key));
-    expect(unbuilt).toHaveLength(9);
+    const unbuilt = body.services.filter((service: { key: string }) => !["sgr", "airport", "ride", "reserve", "hire", "executive"].includes(service.key));
+    expect(unbuilt).toHaveLength(8);
     expect(unbuilt.every((service: { available: boolean; status: string }) => !service.available && service.status === "planned")).toBe(true);
   });
 
