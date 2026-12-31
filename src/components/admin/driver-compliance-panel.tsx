@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { requirements } from "@/lib/driver/catalogue";
+import { isRideService, SERVICE_LABELS } from "@/lib/ride-service";
 import { BadgeCheck, Eye, EyeOff } from "lucide-react";
 
 type Document = {
@@ -27,7 +28,7 @@ export type DriverApplication = {
   version: number;
   status: string;
   reviewReason: string | null;
-  driver: { name: string; phone: string; plate: string; cabType: string; capacity: number };
+  driver: { name: string; phone: string; plate: string; cabType: string; capacity: number; rideService?: string };
   documents: Document[];
 };
 
@@ -123,6 +124,9 @@ function ReviewCard({ row, refresh }: { row: DriverApplication; refresh: () => P
       </div>
       <p className="mt-0.5 text-sm text-muted-foreground">
         {row.driver.plate || "Vehicle details pending"} · {row.driver.cabType} · {row.driver.capacity} seats · {row.driver.phone}
+      </p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Services: {isRideService(row.driver.rideService) ? SERVICE_LABELS[row.driver.rideService].map(service => service === "sgr" ? "SGR" : service === "airport" ? "Airport" : "City Ride").join(" · ") : "Not selected"}
       </p>
       {row.status === "approved" && <p className="mt-1 text-xs font-medium text-emerald-700">Driver roster status changes to active immediately on approval.</p>}
     </div>

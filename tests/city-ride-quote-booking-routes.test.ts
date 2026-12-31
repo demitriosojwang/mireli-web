@@ -175,6 +175,7 @@ const h = vi.hoisted(() => {
 
   const tx = {
     $queryRaw: async () => [],
+    $executeRaw: async () => 0,
     serviceCatalogueEntry: { findUnique: catalogueFindUnique },
     fareRule: { findFirst: fareRuleFindFirst, findUnique: fareRuleFindUnique },
     fareQuote: { findUnique: fareQuoteFindUnique, updateMany: fareQuoteUpdateMany, create: fareQuoteCreate },

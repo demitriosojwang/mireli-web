@@ -28,7 +28,7 @@ type FakeJournal = {
 };
 
 type FakeDriver = {
-  id: string; status: string;
+  id: string; status: string; rideService: string;
   application: { status: string; policyVersion: string; documents: { type: string; state: string; scanState: string; expiresAt: Date | null }[] };
 };
 
@@ -93,7 +93,7 @@ export function createCityRideSimulationDb(): CityRideSimulation {
     booking: makeBooking(),
     transactions: [],
     journals: [],
-    driver: { id: "driver-sim", status: "active", application: { status: "approved", policyVersion: "", documents: [] } },
+    driver: { id: "driver-sim", status: "active", rideService: "all", application: { status: "approved", policyVersion: "", documents: [] } },
     wallet: null,
     counter: 0,
   };
@@ -282,6 +282,7 @@ export function createCityRideSimulationDb(): CityRideSimulation {
       state.driver = {
         id: "driver-sim",
         status: "active",
+        rideService: "all",
         application: { status: "approved", policyVersion: "", documents: [] },
         ...overrides.driver,
       };

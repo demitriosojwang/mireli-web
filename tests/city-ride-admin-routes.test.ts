@@ -5,6 +5,7 @@ import { DriverError } from "@/lib/driver/errors";
 const mocks = vi.hoisted(() => {
   const transaction = vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work({
     $queryRaw: vi.fn(async () => []),
+    $executeRaw: vi.fn(async () => 0),
     fareRule: {
       findFirst: mocks.fareRuleFindFirst,
       findUnique: mocks.fareRuleFindUnique,

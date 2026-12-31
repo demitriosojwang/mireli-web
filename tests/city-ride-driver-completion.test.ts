@@ -134,4 +134,20 @@ describe("City Ride driver completion — SIMULATION (in-memory transaction)", (
       .rejects.toMatchObject({ code: "DRIVER_INELIGIBLE" });
     expect(sim().state.booking.driverId).toBeNull();
   });
+
+  it.each(["sgr", "airport", "both", "invalid"])("hides City Ride and blocks direct acceptance for %s", async (rideService) => {
+    sim().state.driver.rideService = rideService;
+    expect(await driverCityRideBookings("driver-sim")).toMatchObject({ cityEnabled: false, requests: [] });
+    await expect(driverCityRideCommand("driver-sim", "crb-sim", { action: "accept" })).rejects.toMatchObject({ code: "CITY_RIDE_DISABLED" });
+    expect(sim().state.booking.driverId).toBeNull();
+  });
+
+  it("keeps an already-assigned ride visible and completable after opting out", async () => {
+    await driverCityRideCommand("driver-sim", "crb-sim", { action: "accept" });
+    sim().state.driver.rideService = "sgr";
+    expect((await driverCityRideBookings("driver-sim")).assigned).toHaveLength(1);
+    await driverCityRideCommand("driver-sim", "crb-sim", { action: "start" });
+    await driverCityRideCommand("driver-sim", "crb-sim", { action: "complete" });
+    expect(sim().state.wallet?.availableMinor).toBe(70_000);
+  });
 });

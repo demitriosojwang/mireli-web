@@ -9,7 +9,8 @@ import { audit } from "@/lib/audit";
 import { DriverError, text } from "@/lib/driver/errors";
 import { evaluateDriverApplication } from "@/lib/driver/eligibility";
 import { postCityRideCompletion } from "./ledger";
-import { lockCityRideRow } from "./row-lock";
+import { lockCityRideRow, usesRowLocks } from "./row-lock";
+import { CITY_SERVICES } from "@/lib/ride-service";
 
 type CityRideBookingRow = Prisma.CityRideBookingGetPayload<object>;
 
@@ -52,7 +53,8 @@ export async function driverCityRideBookings(driverId: string) {
         take: 30,
       })
     : [];
-  const requests = eligibility.eligible
+  const cityEnabled = CITY_SERVICES.includes(driver.rideService);
+  const requests = eligibility.eligible && cityEnabled
     ? await db.cityRideBooking.findMany({
         where: { driverId: null, paymentStatus: "paid", status: "confirmed" },
         orderBy: { createdAt: "asc" },
@@ -61,6 +63,7 @@ export async function driverCityRideBookings(driverId: string) {
     : [];
   return {
     eligible: eligibility.eligible,
+    cityEnabled,
     assigned: assigned.map((booking) => driverBookingDto(booking, true)),
     requests: requests.map((booking) => driverBookingDto(booking, false)),
   };
@@ -75,12 +78,17 @@ export async function driverCityRideCommand(driverId: string, bookingId: string,
   let status: string;
   if (action === "accept") {
     await db.$transaction(async (tx) => {
+      // Serialize with changes to ride-service preferences and other dispatch paths.
+      if (usesRowLocks()) await tx.$queryRaw`SELECT "id" FROM "Driver" WHERE "id" = ${driverId} FOR UPDATE`;
       const driver = await tx.driver.findUniqueOrThrow({
         where: { id: driverId },
         include: { application: { include: { documents: { where: { state: { not: "replaced" } } } } } },
       });
       if (!evaluateDriverApplication(driver.application, driver.status).eligible) {
         throw new DriverError(403, "DRIVER_INELIGIBLE", "Current compliance approval is required to accept City Rides.");
+      }
+      if (!CITY_SERVICES.includes(driver.rideService)) {
+        throw new DriverError(403, "CITY_RIDE_DISABLED", "Enable City Ride in your ride services first.");
       }
       const claimed = await tx.cityRideBooking.updateMany({
         where: { id: bookingId, status: "confirmed", paymentStatus: "paid", driverId: null },

@@ -4,13 +4,17 @@ import { lockCityRideRow, lockCityRideRules, usesRowLocks } from "@/lib/city-rid
 const originalDatabaseUrl = process.env.DATABASE_URL;
 
 function fakeTx() {
-  const calls: unknown[][] = [];
+  const calls: { method: string; args: unknown[] }[] = [];
   return {
     calls,
     tx: {
       $queryRaw: (...args: unknown[]) => {
-        calls.push(args);
+        calls.push({ method: "query", args });
         return Promise.resolve([]);
+      },
+      $executeRaw: (...args: unknown[]) => {
+        calls.push({ method: "execute", args });
+        return Promise.resolve(0);
       },
     } as never,
   };
@@ -31,10 +35,16 @@ describe("city ride row locks", () => {
     await lockCityRideRow(tx, "FareQuote", "quote-1");
     await lockCityRideRow(tx, "CityRideBooking", "booking-1");
     expect(calls).toHaveLength(4);
-    expect(String(calls[0][0]?.[0] ?? "")).toContain("pg_advisory_xact_lock_shared");
-    expect(String(calls[1][0]?.[0] ?? "")).toContain("pg_advisory_xact_lock(");
-    expect(String(calls[2][0]?.[0] ?? "")).toContain('FROM "FareQuote"');
-    expect(String(calls[3][0]?.[0] ?? "")).toContain('FROM "CityRideBooking"');
+    // Void-returning advisory locks must use $executeRaw; $queryRaw cannot
+    // deserialize a Postgres void column.
+    expect(calls[0].method).toBe("execute");
+    expect(String(calls[0].args[0]?.[0] ?? "")).toContain("pg_advisory_xact_lock_shared");
+    expect(calls[1].method).toBe("execute");
+    expect(String(calls[1].args[0]?.[0] ?? "")).toContain("pg_advisory_xact_lock(");
+    expect(calls[2].method).toBe("query");
+    expect(String(calls[2].args[0]?.[0] ?? "")).toContain('FROM "FareQuote"');
+    expect(calls[3].method).toBe("query");
+    expect(String(calls[3].args[0]?.[0] ?? "")).toContain('FROM "CityRideBooking"');
   });
 
   it("skips Postgres-only locks on the SQLite local preview database", async () => {

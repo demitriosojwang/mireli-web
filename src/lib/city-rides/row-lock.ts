@@ -14,8 +14,10 @@ export function usesRowLocks() {
 export async function lockCityRideRules(tx: Prisma.TransactionClient, shared = false) {
   if (!usesRowLocks()) return;
   const key = "city_ride_rules:city_ride";
-  if (shared) await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${key}))`;
-  else await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+  // pg_advisory_xact_lock returns void, which Prisma's $queryRaw cannot
+  // deserialize; $executeRaw runs it without trying to read a result column.
+  if (shared) await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${key}))`;
+  else await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
 }
 
 export async function lockCityRideRow(

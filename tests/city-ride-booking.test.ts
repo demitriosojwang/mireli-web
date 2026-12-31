@@ -114,6 +114,7 @@ function txFixture(overrides: {
   const ruleRow = overrides.rule === null ? null : { ...rule, ...overrides.rule };
   const tx = {
     $queryRaw: vi.fn(async () => []),
+    $executeRaw: vi.fn(async () => 0),
     fareRule: {
       findFirst: vi.fn(async () => ruleRow),
       findUnique: vi.fn(async () => ruleRow),
@@ -182,7 +183,7 @@ describe("City Ride quote creation", () => {
       }),
     }));
     // Shared rule lock is taken before reading the active tariff.
-    expect(tx.$queryRaw).toHaveBeenCalled();
+    expect(tx.$executeRaw).toHaveBeenCalled();
   });
 
   it("stays closed until the ride service is approved and enabled", async () => {
@@ -225,7 +226,8 @@ describe("City Ride booking transaction", () => {
       totalMinor: 76_000,
       currency: "KES",
     });
-    expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
     expect(tx.fareQuote.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: "quote-0001", status: "quoted", validUntil: { gt: now } },
       data: { status: "confirmed", confirmedAt: now },

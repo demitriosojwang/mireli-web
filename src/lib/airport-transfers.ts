@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { DriverError, integer, text } from "@/lib/driver/errors";
 import { evaluateDriverApplication } from "@/lib/driver/eligibility";
-import { AIRPORT_SERVICES, RIDE_SERVICES, airportConflict, airportWindow } from "@/lib/ride-service";
+import { AIRPORT_SERVICES, SGR_SERVICES, RIDE_SERVICES, airportConflict, airportWindow } from "@/lib/ride-service";
 import { nairobiDayRange, nairobiEventAt } from "@/lib/nairobi-time";
 import { normalizePhone } from "@/lib/session";
 import { getAirportByCode, isAirportTransferId } from "@/lib/airport-catalogue";
@@ -75,7 +75,7 @@ async function ensureSlot(tx: Prisma.TransactionClient, id: string, service: str
   const trips = await tx.trip.findMany({
     where: {
       driverId: id, departureAt: { lt: end }, status: { in: ["scheduled", "locked", "departed"] },
-      ...(service === "airport" ? { OR: [
+      ...(!SGR_SERVICES.includes(service) ? { OR: [
         { status: "departed" },
         { bookings: { some: { status: { in: bookedStatuses } } } },
         { reservedBookings: { some: { status: { in: bookedStatuses } } } },
@@ -117,7 +117,7 @@ export async function driverAirportTransfers(driverId: string) {
 
 export async function setDriverRideService(driverId: string, value: unknown) {
   const service = RIDE_SERVICES.find(option => option === value);
-  if (!service) throw new DriverError(400, "INVALID_SERVICE", "Choose SGR, Airport, or Both.");
+  if (!service) throw new DriverError(400, "INVALID_SERVICE", "Choose at least one of SGR, Airport or City Ride.");
   await db.$transaction(async tx => {
     await lockDriver(tx, driverId);
     await tx.driver.update({ where: { id: driverId }, data: { rideService: service } });
