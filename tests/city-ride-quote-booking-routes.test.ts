@@ -10,7 +10,7 @@ const h = vi.hoisted(() => {
   };
   type Quote = {
     id: string; reference: string; service: string; ruleId: string; ruleVersion: number;
-    parametersJson: string; currency: string; distanceMeters: number;
+    parametersJson: string; currency: string; scheduledFor?: Date | null; distanceMeters: number;
     distanceChargeMinor: number; minimumApplied: boolean; driverFareMinor: number;
     accessFeeBeforeRoundingMinor: number; accessFeeMinor: number; totalMinor: number;
     status: string; validUntil: Date; createdAt: Date; confirmedAt: Date | null;
@@ -97,6 +97,7 @@ const h = vi.hoisted(() => {
       ruleVersion: data.ruleVersion as number,
       parametersJson: data.parametersJson as string,
       currency: data.currency as string,
+      scheduledFor: (data.scheduledFor as Date | null | undefined) ?? null,
       distanceMeters: data.distanceMeters as number,
       distanceChargeMinor: data.distanceChargeMinor as number,
       minimumApplied: data.minimumApplied as boolean,
@@ -279,6 +280,50 @@ describe("City Ride quote and booking HTTP path", () => {
     expect(draft.status).toBe(503);
     expect(await draft.json()).toMatchObject({ code: "SERVICE_UNAVAILABLE" });
     expect(h.state.quotes.size).toBe(0);
+  });
+
+  it("quotes a Reserve ride when the reserve catalogue entry is approved and enabled", async () => {
+    h.state.entry = { key: "reserve", enabled: true, approvalStatus: "approved" };
+    const when = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
+    const response = await postQuote(jsonRequest("https://mireli.test/api/city-rides/quote", {
+      distanceKm: 7,
+      service: "reserve",
+      scheduledFor: when,
+    }));
+    expect(response.status).toBe(201);
+    const { quote } = await response.json();
+    expect(quote).toMatchObject({ service: "city_ride", totalMinor: 76_000 });
+    expect(quote.scheduledFor).toBe(when);
+  });
+
+  it("rejects a Reserve quote with no pickup time or one inside the minimum lead window", async () => {
+    h.state.entry = { key: "reserve", enabled: true, approvalStatus: "approved" };
+    const missing = await postQuote(jsonRequest("https://mireli.test/api/city-rides/quote", {
+      distanceKm: 7,
+      service: "reserve",
+    }));
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toMatchObject({ code: "INVALID_SCHEDULE" });
+
+    const tooSoon = await postQuote(jsonRequest("https://mireli.test/api/city-rides/quote", {
+      distanceKm: 7,
+      service: "reserve",
+      scheduledFor: new Date(Date.now() + 5 * 60_000).toISOString(),
+    }));
+    expect(tooSoon.status).toBe(400);
+    expect(await tooSoon.json()).toMatchObject({ code: "RESERVE_TOO_SOON" });
+  });
+
+  it("keeps Reserve closed until the reserve catalogue entry is approved and enabled", async () => {
+    h.state.entry = { key: "reserve", enabled: false, approvalStatus: "approved" };
+    const when = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
+    const disabled = await postQuote(jsonRequest("https://mireli.test/api/city-rides/quote", {
+      distanceKm: 7,
+      service: "reserve",
+      scheduledFor: when,
+    }));
+    expect(disabled.status).toBe(503);
+    expect(await disabled.json()).toMatchObject({ code: "SERVICE_UNAVAILABLE" });
   });
 
   it("books the quote with its snapshot and returns the first booking on an idempotent retry", async () => {

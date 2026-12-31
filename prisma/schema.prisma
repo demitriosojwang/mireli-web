@@ -997,6 +997,7 @@ model FareQuote {
   parametersJson               String
   currency                     String   @default("KES")
   tier                         String   @default("standard")
+  scheduledFor                 DateTime?
   distanceMeters               Int
   distanceChargeMinor          Int
   minimumApplied               Boolean  @default(false)
@@ -1029,6 +1030,8 @@ model CityRideBooking {
   dropoffLat       Float?
   dropoffLng       Float?
   tier             String    @default("standard")
+  // Scheduled pickup time for a Mireli Reserve booking; null for an immediate City Ride.
+  scheduledFor     DateTime?
   distanceMeters   Int
   ruleId           String
   rule             FareRule @relation(fields: [ruleId], references: [id], onDelete: Restrict)

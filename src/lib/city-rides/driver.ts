@@ -11,6 +11,7 @@ import { evaluateDriverApplication } from "@/lib/driver/eligibility";
 import { postCityRideCompletion } from "./ledger";
 import { lockCityRideRow, usesRowLocks } from "./row-lock";
 import { CITY_SERVICES } from "@/lib/ride-service";
+import { isDueForDispatch } from "@/lib/reserve/schedule";
 
 type CityRideBookingRow = Prisma.CityRideBookingGetPayload<object>;
 
@@ -30,6 +31,8 @@ function driverBookingDto(booking: CityRideBookingRow, includeContact: boolean) 
     currency: booking.currency,
     status: booking.status,
     paymentStatus: booking.paymentStatus,
+    scheduledFor: booking.scheduledFor?.toISOString() ?? null,
+    tier: booking.tier,
     driverId: booking.driverId,
     paymentReference: booking.paymentReference,
     paidAt: booking.paidAt?.toISOString() ?? null,
@@ -54,13 +57,17 @@ export async function driverCityRideBookings(driverId: string) {
       })
     : [];
   const cityEnabled = CITY_SERVICES.includes(driver.rideService);
-  const requests = eligibility.eligible && cityEnabled
+  const now = new Date();
+  const openRequests = eligibility.eligible && cityEnabled
     ? await db.cityRideBooking.findMany({
         where: { driverId: null, paymentStatus: "paid", status: "confirmed" },
         orderBy: { createdAt: "asc" },
         take: 30,
       })
     : [];
+  // A reserved ride only enters the request feed inside its dispatch window;
+  // an immediate ride (no scheduledFor) is always due.
+  const requests = openRequests.filter((booking) => isDueForDispatch(booking.scheduledFor, now));
   return {
     eligible: eligibility.eligible,
     cityEnabled,

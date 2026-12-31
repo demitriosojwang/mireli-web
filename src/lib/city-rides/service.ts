@@ -31,6 +31,7 @@ import {
 } from "@/lib/services/catalogue";
 import { lockCityRideRow, lockCityRideRules } from "@/lib/city-rides/row-lock";
 import { CITY_RIDE_TIER_KEYS, cityRideTierService } from "@/lib/city-rides/tiers";
+import { parseReserveSchedule } from "@/lib/reserve/schedule";
 
 export const CITY_RIDE_RULE_SERVICE = "city_ride";
 export const CITY_RIDE_CATALOGUE_KEY = "ride";
@@ -84,7 +85,7 @@ function serializeRule(rule: {
 
 function serializeQuote(quote: {
   id: string; reference: string; service: string; ruleId: string; ruleVersion: number;
-  parametersJson: string; currency: string; tier?: string; distanceMeters: number;
+  parametersJson: string; currency: string; tier?: string; scheduledFor?: Date | null; distanceMeters: number;
   distanceChargeMinor: number; minimumApplied: boolean; driverFareMinor: number;
   accessFeeBeforeRoundingMinor: number; accessFeeMinor: number; totalMinor: number;
   status: string; validUntil: Date; createdAt: Date; confirmedAt: Date | null;
@@ -94,6 +95,7 @@ function serializeQuote(quote: {
     reference: quote.reference,
     service: quote.service,
     tier: quote.tier ?? "standard",
+    scheduledFor: quote.scheduledFor?.toISOString() ?? null,
     ruleId: quote.ruleId,
     ruleVersion: quote.ruleVersion,
     currency: quote.currency,
@@ -116,7 +118,7 @@ type CityRideBookingRow = {
   passengerName: string; passengerPhone: string; pickupLabel: string;
   pickupLat: number | null; pickupLng: number | null;
   dropoffLabel: string; dropoffLat: number | null; dropoffLng: number | null;
-  tier: string; distanceMeters: number; ruleId: string; ruleVersion: number;
+  tier: string; scheduledFor?: Date | null; distanceMeters: number; ruleId: string; ruleVersion: number;
   driverFareMinor: number; accessFeeMinor: number; totalMinor: number;
   currency: string; status: string; paymentStatus: string; driverId: string | null;
   paymentReference: string | null; paidAt: Date | null; completedAt: Date | null;
@@ -134,6 +136,7 @@ function serializeBooking(booking: CityRideBookingRow) {
     pickup: { label: booking.pickupLabel, lat: booking.pickupLat, lng: booking.pickupLng },
     dropoff: { label: booking.dropoffLabel, lat: booking.dropoffLat, lng: booking.dropoffLng },
     tier: booking.tier,
+    scheduledFor: booking.scheduledFor?.toISOString() ?? null,
     distanceMeters: booking.distanceMeters,
     ruleId: booking.ruleId,
     ruleVersion: booking.ruleVersion,
@@ -415,11 +418,27 @@ export async function createCityRideQuote(input: {
   distanceMeters?: unknown;
   distanceKm?: unknown;
   tier?: unknown;
+  /** "ride" (default) or "reserve" — a scheduled private ride. */
+  serviceKey?: unknown;
+  /** Required when serviceKey is "reserve". */
+  scheduledFor?: unknown;
   now?: Date;
 }) {
-  const entry = await db.serviceCatalogueEntry.findUnique({ where: { key: CITY_RIDE_CATALOGUE_KEY } });
+  const catalogueKey = input.serviceKey === "reserve" ? "reserve" : CITY_RIDE_CATALOGUE_KEY;
+  const entry = await db.serviceCatalogueEntry.findUnique({ where: { key: catalogueKey } });
   if (!entry || !isServicePubliclyAvailable(entry)) {
-    throw new DriverError(503, "SERVICE_UNAVAILABLE", "Mireli Ride is not open for public bookings yet.");
+    throw new DriverError(
+      503,
+      "SERVICE_UNAVAILABLE",
+      catalogueKey === "reserve"
+        ? "Mireli Reserve is not open for public bookings yet."
+        : "Mireli Ride is not open for public bookings yet.",
+    );
+  }
+  // A Reserve booking is the same engine with a scheduled pickup time.
+  let scheduledFor: Date | null = null;
+  if (catalogueKey === "reserve") {
+    scheduledFor = parseReserveSchedule(input.scheduledFor, input.now ?? new Date()).scheduledFor;
   }
   // Optional priced tier. A tier is quotable only when its catalogue row is
   // enabled AND its own approved active tariff exists; anything else falls
@@ -443,6 +462,8 @@ export async function createCityRideQuote(input: {
       tierKey = input.tier;
     }
   }
+  // Reserve prices off the same approved City Ride tariff; only the catalogue
+  // gate and the pickup time differ. No separate Reserve tariff is invented.
   const service = cityRideTierService(tierKey);
   let distanceMeters: number;
   try {
@@ -494,6 +515,7 @@ export async function createCityRideQuote(input: {
         parametersJson: rule.parametersJson,
         currency: quotedFare.currency,
         tier: tierKey,
+        scheduledFor,
         distanceMeters,
         distanceChargeMinor: quotedFare.distanceChargeMinor,
         minimumApplied: quotedFare.minimumApplied,
@@ -580,9 +602,18 @@ export async function createCityRideBooking(input: {
       if (quote.validUntil <= now) {
         throw new DriverError(409, "QUOTE_EXPIRED", "This quote has expired. Request a new quote.");
       }
-      const entry = await tx.serviceCatalogueEntry.findUnique({ where: { key: CITY_RIDE_CATALOGUE_KEY } });
+      // A reserved ride (scheduledFor set, or quoted under the reserve
+      // catalogue) is gated on the reserve service; otherwise on ride.
+      const catalogueKey = quote.scheduledFor ? "reserve" : CITY_RIDE_CATALOGUE_KEY;
+      const entry = await tx.serviceCatalogueEntry.findUnique({ where: { key: catalogueKey } });
       if (!entry || !isServicePubliclyAvailable(entry)) {
-        throw new DriverError(503, "SERVICE_UNAVAILABLE", "Mireli Ride is not open for public bookings yet.");
+        throw new DriverError(
+          503,
+          "SERVICE_UNAVAILABLE",
+          catalogueKey === "reserve"
+            ? "Mireli Reserve is not open for public bookings yet."
+            : "Mireli Ride is not open for public bookings yet.",
+        );
       }
       const rule = await tx.fareRule.findUnique({ where: { id: quote.ruleId } });
       if (!rule || rule.service !== quote.service || rule.status !== "approved" || !rule.active ||
@@ -611,6 +642,7 @@ export async function createCityRideBooking(input: {
           dropoffLng,
           distanceMeters: quote.distanceMeters,
           tier: quote.tier,
+          scheduledFor: quote.scheduledFor,
           ruleId: quote.ruleId,
           ruleVersion: quote.ruleVersion,
           parametersJson: quote.parametersJson,
