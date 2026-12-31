@@ -208,39 +208,36 @@ function AboutSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (v: b
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="bottom" className="max-h-[90vh] overflow-y-auto">
         <SheetHeader>
-          <SheetTitle className="text-xl">Mireli — about</SheetTitle>
+          <SheetTitle className="text-xl">About Mireli</SheetTitle>
           <SheetDescription>
-            Mireli is open across Kenya — passengers can book from anywhere in the country and
-            drivers anywhere in Kenya can onboard. Approved stops, published train times, and
-            current cab availability appear in the booking flow when service is open.
+            Book SGR transfers, airport rides and city rides with Mireli. You only see a service
+            once it is open and taking bookings.
           </SheetDescription>
         </SheetHeader>
 
         <div className="space-y-4 px-4 pb-6 text-sm">
           <section className="space-y-1.5">
-            <h3 className="text-base font-semibold">How booking works</h3>
+            <h3 className="text-base font-semibold">Booking</h3>
             <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
-              <li>Choose a direction and date, then select an approved stop. Current train times and bookable cabs are shown for that route.</li>
-              <li>Select a shared ride or private cab, then review the full fare and pickup or drop-off option.</li>
-              <li>We show a cab only when an approved driver and bookable departure are available.</li>
+              <li>Choose your stops, date and time. Only routes with an approved driver and an open departure can be booked.</li>
+              <li>You see the full fare and the pickup or drop-off option before you pay.</li>
             </ul>
           </section>
 
           <section className="space-y-1.5">
-            <h3 className="text-base font-semibold">How fares and driver pay work</h3>
+            <h3 className="text-base font-semibold">Fares</h3>
             <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
-              <li>Shared hailed rides charge the listed stage fare plus a KSh 50 Mi-Reli fee for each booked seat. Motorbike rides use their listed per-ride fare plus a KSh 100 fee.</li>
-              <li>Approved-stage charters charge vehicle capacity × (driver fare per seat + KSh 50 Mi-Reli fee). VAT is withheld from the driver-fare portion and is not added to the passenger total; stage charters have no extra 10% commission.</li>
-              <li>Custom-address charters use the nearest configured SGR stage fare plus the existing per-seat premium uplift. VAT is shown before confirmation; no distance surcharge is added.</li>
+              <li>Shared rides: listed stage fare plus a KSh 50 Mireli fee per booked seat.</li>
+              <li>Motorbike rides: listed per-ride fare plus a KSh 100 fee.</li>
+              <li>Charters: vehicle capacity × (driver fare per seat + KSh 50 Mireli fee).</li>
             </ul>
           </section>
 
           <section className="space-y-1.5">
             <h3 className="text-base font-semibold">Payment and cancellations</h3>
             <p className="text-xs text-muted-foreground">
-              The available payment method, total, and cancellation terms are shown before you confirm.
-              A booking is confirmed only after the payment provider confirms it. Never send payment
-              directly to a driver outside checkout.
+              Pay by M-Pesa at checkout. A booking is confirmed only after the payment provider
+              confirms it. Never send payment directly to a driver.
             </p>
           </section>
 

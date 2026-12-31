@@ -7,15 +7,10 @@ import type { FormEvent, ReactNode } from "react";
 import {
   ArrowRight,
   Briefcase,
-  Bus,
-  CalendarClock,
   CarFront,
-  Clock3,
-  Ellipsis,
   House,
   Loader2,
   MapPin,
-  Mountain,
   Plane,
   Search,
   TrainFront,
@@ -150,41 +145,24 @@ function SuggestionList({
   );
 }
 
-type ServiceTile = {
-  key: string;
-  label: string;
-  icon: typeof CarFront;
-  href?: string;
-  planned?: boolean;
-  action?: "more";
+/** The services a passenger can open, keyed by catalogue key. Only these are
+ *  ever shown; the public API returns nothing that is not ready to book. */
+const SERVICE_LINKS: Record<string, { label: string; icon: typeof CarFront; href: string }> = {
+  ride: { label: "Ride", icon: CarFront, href: "/ride" },
+  sgr: { label: "SGR", icon: TrainFront, href: "/sgr" },
+  airport: { label: "Airport", icon: Plane, href: "/sgr?type=airport" },
 };
 
-const TILES: ServiceTile[] = [
-  { key: "ride", label: "Ride", icon: CarFront, href: "/ride" },
-  { key: "reserve", label: "Reserve", icon: CalendarClock, href: "/ride" },
-  { key: "sgr", label: "SGR", icon: TrainFront, href: "/sgr" },
-  { key: "airport", label: "Airport", icon: Plane, href: "/sgr?type=airport" },
-  { key: "hire", label: "Hire", icon: Clock3, href: "/hire" },
-  { key: "shuttle", label: "Shuttle", icon: Bus, planned: true },
-  { key: "tours", label: "Tours", icon: Mountain, planned: true },
-  { key: "more", label: "More", icon: Ellipsis, action: "more" },
-];
-
-function tileClass(interactive: boolean) {
-  return cn(
-    "relative flex aspect-square flex-col items-center justify-center gap-1.5 rounded-2xl bg-secondary px-1 text-center text-[11px] font-semibold leading-tight text-secondary-foreground sm:text-xs",
-    interactive
-      ? "transition-colors hover:bg-secondary/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-      : "cursor-default opacity-55",
-  );
-}
-
-function serviceStatusText(service: ServiceCard) {
-  if (service.available) return "Available now";
-  if (service.status === "awaiting_approval") return "Awaiting approval";
-  if (service.status === "disabled") return "Temporarily disabled";
-  return "Planned — not yet available";
-}
+/** Shown before the API answers (and if it fails): the same ready services. */
+const DEFAULT_SERVICES: ServiceCard[] = Object.keys(SERVICE_LINKS).map((key) => ({
+  key,
+  name: SERVICE_LINKS[key].label,
+  description: "",
+  available: true,
+  status: "available",
+  rolloutPhase: 1,
+  regions: [],
+}));
 
 export function PassengerHome() {
   const router = useRouter();
@@ -194,16 +172,16 @@ export function PassengerHome() {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const { matches, status: lookupStatus, error: lookupError } = usePlaceSearch(searchOpen ? query : "");
 
-  const [showAllServices, setShowAllServices] = useState(false);
-  const [services, setServices] = useState<ServiceCard[]>([]);
-  const [servicesStatus, setServicesStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [services, setServices] = useState<ServiceCard[]>(DEFAULT_SERVICES);
   const [editorOpen, setEditorOpen] = useState(false);
   const savedPlaces = useSavedPlaces();
   const homePlace = savedPlaceFor(savedPlaces, "home");
   const workPlace = savedPlaceFor(savedPlaces, "work");
 
-  const availableKeys = useMemo(
-    () => new Set(services.filter((service) => service.available).map((service) => service.key)),
+  // Only the services the API reports as ready are shown; every one of them
+  // has a working page behind it.
+  const readyServices = useMemo(
+    () => services.filter((service) => service.available && SERVICE_LINKS[service.key]),
     [services],
   );
 
@@ -211,12 +189,10 @@ export function PassengerHome() {
     let cancelled = false;
     api<{ services: ServiceCard[] }>("/api/services")
       .then((result) => {
-        if (cancelled) return;
-        setServices(result.services);
-        setServicesStatus("ready");
+        if (!cancelled) setServices(result.services);
       })
       .catch(() => {
-        if (!cancelled) setServicesStatus("error");
+        // Keep the built-in links: a failed availability check must not empty the page.
       });
     return () => {
       cancelled = true;
@@ -244,13 +220,6 @@ export function PassengerHome() {
     }
     setSearchOpen(false);
     router.push(`/ride?dropoff=${encodeURIComponent(trimmed.slice(0, 160))}`);
-  }
-
-  function openAllServices() {
-    setShowAllServices(true);
-    window.requestAnimationFrame(() => {
-      document.getElementById("all-services")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    });
   }
 
   return (
@@ -319,115 +288,27 @@ export function PassengerHome() {
         </form>
 
         <div className="mt-7 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,22.5rem)] lg:gap-8">
-          <section aria-labelledby="explore-services-title">
-            <div className="flex items-center justify-between gap-2">
-              <h2 id="explore-services-title" className="text-lg font-bold tracking-tight">
-                Explore services
-              </h2>
-              <button
-                type="button"
-                onClick={showAllServices ? () => setShowAllServices(false) : openAllServices}
-                aria-expanded={showAllServices}
-                aria-controls="all-services"
-                className="min-h-10 rounded-lg px-1 text-sm font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-              >
-                {showAllServices ? "Show less" : "View all"}
-              </button>
-            </div>
-            <div className="mt-3 grid grid-cols-4 gap-2.5 sm:gap-3">
-              {TILES.map((tile) => {
-                const Icon = tile.icon;
-                const live = availableKeys.has(tile.key);
-                const inner = (
-                  <>
-                    <Icon className="size-[22px]" strokeWidth={1.8} aria-hidden />
-                    <span>{tile.label}</span>
-                    {tile.planned && (
-                      <span className="text-[10px] font-medium text-muted-foreground">Soon</span>
-                    )}
-                  </>
-                );
-                if (tile.action === "more") {
-                  return (
-                    <button
-                      key={tile.key}
-                      type="button"
-                      onClick={openAllServices}
-                      className={tileClass(true)}
-                      aria-label="More services and availability"
-                    >
-                      {inner}
-                    </button>
-                  );
-                }
-                if (tile.planned || !tile.href) {
-                  return (
-                    <div
-                      key={tile.key}
-                      aria-disabled="true"
-                      title={`${tile.label} is not open yet`}
-                      className={tileClass(false)}
-                    >
-                      {inner}
-                    </div>
-                  );
-                }
+          <section aria-labelledby="services-title">
+            <h2 id="services-title" className="text-lg font-bold tracking-tight">
+              Services
+            </h2>
+            <div className="mt-3 flex flex-wrap gap-2.5 sm:gap-3">
+              {readyServices.map((service) => {
+                const link = SERVICE_LINKS[service.key];
+                const Icon = link.icon;
                 return (
                   <Link
-                    key={tile.key}
-                    href={tile.href}
-                    className={tileClass(true)}
-                    aria-label={live ? `${tile.label} — available now` : tile.label}
+                    key={service.key}
+                    href={link.href}
+                    aria-label={service.name}
+                    className="flex min-h-20 min-w-20 flex-1 basis-20 flex-col items-center justify-center gap-1.5 rounded-2xl bg-secondary px-2 text-center text-[11px] font-semibold leading-tight text-secondary-foreground transition-colors hover:bg-secondary/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:min-w-24"
                   >
-                    {inner}
+                    <Icon className="size-[22px]" strokeWidth={1.8} aria-hidden />
+                    <span>{link.label}</span>
                   </Link>
                 );
               })}
             </div>
-
-            {showAllServices && (
-              <div id="all-services" className="mt-4 rounded-2xl border border-border bg-card p-4 sm:p-5">
-                <h3 className="text-sm font-bold tracking-tight">Services</h3>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Only services that are available to book right now are shown as open.
-                </p>
-                {servicesStatus === "loading" && (
-                  <p role="status" className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
-                    <Loader2 className="size-3.5 animate-spin" aria-hidden /> Checking service availability…
-                  </p>
-                )}
-                {servicesStatus === "error" && (
-                  <p role="alert" className="mt-3 text-xs text-muted-foreground">
-                    Service availability is temporarily unavailable. Please check again shortly.
-                  </p>
-                )}
-                {servicesStatus === "ready" && services.length === 0 && (
-                  <p className="mt-3 text-xs text-muted-foreground">No services are listed yet.</p>
-                )}
-                {servicesStatus === "ready" && services.length > 0 && (
-                  <ul className="mt-3 divide-y divide-border">
-                    {services.map((service) => (
-                      <li key={service.key} className="flex items-start justify-between gap-3 py-2.5">
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold">{service.name}</p>
-                          <p className="text-xs text-muted-foreground">{service.description}</p>
-                        </div>
-                        <span
-                          className={cn(
-                            "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold",
-                            service.available
-                              ? "bg-secondary text-primary"
-                              : "bg-muted text-muted-foreground",
-                          )}
-                        >
-                          {serviceStatusText(service)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
           </section>
 
           <div className="space-y-6">
