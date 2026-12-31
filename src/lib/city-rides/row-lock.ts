@@ -22,12 +22,14 @@ export async function lockCityRideRules(tx: Prisma.TransactionClient, shared = f
 
 export async function lockCityRideRow(
   tx: Prisma.TransactionClient,
-  table: "CityRideBooking" | "FareQuote",
+  table: "CityRideBooking" | "FareQuote" | "ServiceRequest",
   id: string,
 ) {
   if (!usesRowLocks()) return;
   if (table === "CityRideBooking") {
     await tx.$queryRaw`SELECT "id" FROM "CityRideBooking" WHERE "id" = ${id} FOR UPDATE`;
+  } else if (table === "ServiceRequest") {
+    await tx.$queryRaw`SELECT "id" FROM "ServiceRequest" WHERE "id" = ${id} FOR UPDATE`;
   } else {
     await tx.$queryRaw`SELECT "id" FROM "FareQuote" WHERE "id" = ${id} FOR UPDATE`;
   }
