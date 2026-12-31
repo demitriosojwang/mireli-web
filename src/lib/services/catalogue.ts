@@ -39,7 +39,7 @@ export const SERVICE_DEFINITIONS: readonly ServiceDefinition[] = [
   { key: "airport", name: "Mireli Airport", description: "Existing private airport transfers and airport shuttle slots.", rolloutPhase: 1, implemented: true },
   { key: "ride", name: "Mireli Ride", description: "Immediate point-to-point city rides with one upfront price shown before you pay.", rolloutPhase: 2, implemented: true },
   { key: "reserve", name: "Mireli Reserve", description: "Scheduled private rides with a pickup time you choose.", rolloutPhase: 2, implemented: true },
-  { key: "hire", name: "Mireli Hire", description: "Hourly and full-day chauffeured vehicles with included hours, kilometres and excess charges.", rolloutPhase: 2, implemented: false },
+  { key: "hire", name: "Mireli Hire", description: "Hourly and full-day chauffeured vehicles with included kilometres.", rolloutPhase: 2, implemented: true },
   { key: "shuttle", name: "Mireli Shuttle", description: "Scheduled shared vehicle routes sold per seat with stops, capacity and occupancy.", rolloutPhase: 3, implemented: false },
   { key: "executive", name: "Mireli Executive", description: "Premium transfers with professional eligible drivers.", rolloutPhase: 3, implemented: false },
   { key: "events", name: "Mireli Events", description: "Group transport with multiple vehicles and custom quotations.", rolloutPhase: 2, implemented: false },

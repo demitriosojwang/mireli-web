@@ -17,6 +17,14 @@ import {
   parseCityRideTariff,
   summariseCityRideBatch,
 } from "@/lib/city-ride-pricing";
+import {
+  activateHireRule,
+  approveHireRule,
+  createHireDraftRule,
+  disableHireRule,
+  listHireRules,
+  retireHireRule,
+} from "@/lib/hire/rules";
 
 export const runtime = "nodejs";
 
@@ -26,10 +34,11 @@ const FARE_TABLE_DISTANCES_KM = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 
 export async function GET(req: Request) {
   try {
     await requireReviewer(req, "finance");
-    const [rules, activeRule, catalogue] = await Promise.all([
+    const [rules, activeRule, catalogue, hireRules] = await Promise.all([
       listCityRideRules(),
       getActiveCityRideRule(),
       listServiceCatalogue(),
+      listHireRules(),
     ]);
     const tariff = activeRule ? parseCityRideTariff(activeRule.parametersJson) : DRAFT_CITY_RIDE_PILOT;
     const sevenKm = calculateCityRideFare(tariff, 7_000);
@@ -48,6 +57,7 @@ export async function GET(req: Request) {
     });
     return financeJsonResponse({
       rules,
+      hireRules,
       activeRule: activeRule ? {
         id: activeRule.id, version: activeRule.version, parametersJson: activeRule.parametersJson,
         approvedBy: activeRule.approvedBy, activatedAt: activeRule.activatedAt?.toISOString() ?? null,
@@ -103,6 +113,45 @@ export async function POST(req: Request) {
         }
         throw error;
       }
+    }
+
+    // Mireli Hire tariff actions (service "hire"): same lifecycle as City Ride.
+    if (typeof action === "string" && action.startsWith("hire_")) {
+      if (action === "hire_create_draft") {
+        const parameters = body.parameters && typeof body.parameters === "object" && !Array.isArray(body.parameters)
+          ? body.parameters
+          : {
+              hourlyRateMinor: body.hourlyRateMinor,
+              minimumHours: body.minimumHours,
+              includedKmPerHour: body.includedKmPerHour,
+              excessKmRateMinor: body.excessKmRateMinor,
+              accessFeeBps: body.accessFeeBps,
+              minimumAccessFeeMinor: body.minimumAccessFeeMinor,
+              roundingIncrementMinor: body.roundingIncrementMinor,
+            };
+        try {
+          const rule = await createHireDraftRule({
+            parameters,
+            note: typeof body.note === "string" ? body.note : undefined,
+            actor,
+          });
+          return financeJsonResponse({ rule });
+        } catch (error) {
+          if (error instanceof RangeError) {
+            return Response.json({ error: error.message, code: "INVALID_TARIFF" }, { status: 400, headers: { "Cache-Control": "no-store" } });
+          }
+          throw error;
+        }
+      }
+      const hireRuleId = typeof body.ruleId === "string" ? body.ruleId : "";
+      if (!hireRuleId) {
+        return Response.json({ error: "Choose a Hire tariff first.", code: "RULE_REQUIRED" }, { status: 400, headers: { "Cache-Control": "no-store" } });
+      }
+      if (action === "hire_approve") return financeJsonResponse({ rule: await approveHireRule(hireRuleId, actor) });
+      if (action === "hire_activate") return financeJsonResponse({ rule: await activateHireRule(hireRuleId, actor) });
+      if (action === "hire_disable") return financeJsonResponse({ rule: await disableHireRule(hireRuleId, actor) });
+      if (action === "hire_retire") return financeJsonResponse({ rule: await retireHireRule(hireRuleId, actor) });
+      return Response.json({ error: "Unknown Hire pricing action.", code: "INVALID_ACTION" }, { status: 400, headers: { "Cache-Control": "no-store" } });
     }
 
     const ruleId = typeof body.ruleId === "string" ? body.ruleId : "";

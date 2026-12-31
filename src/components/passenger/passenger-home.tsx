@@ -164,7 +164,7 @@ const TILES: ServiceTile[] = [
   { key: "reserve", label: "Reserve", icon: CalendarClock, href: "/ride" },
   { key: "sgr", label: "SGR", icon: TrainFront, href: "/sgr" },
   { key: "airport", label: "Airport", icon: Plane, href: "/sgr?type=airport" },
-  { key: "hire", label: "Hire", icon: Clock3, planned: true },
+  { key: "hire", label: "Hire", icon: Clock3, href: "/hire" },
   { key: "shuttle", label: "Shuttle", icon: Bus, planned: true },
   { key: "tours", label: "Tours", icon: Mountain, planned: true },
   { key: "more", label: "More", icon: Ellipsis, action: "more" },

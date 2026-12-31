@@ -40,13 +40,13 @@ beforeEach(() => {
 describe("service catalogue administration truthfulness", () => {
   it("blocks approving and enabling services that are not built yet", async () => {
     mocks.findUnique.mockResolvedValue({
-      key: "hire", name: "Mireli Hire", description: "Hourly chauffeured vehicles", rolloutPhase: 2,
+      key: "shuttle", name: "Mireli Shuttle", description: "Scheduled shared routes", rolloutPhase: 3,
       approvalStatus: "draft", enabled: false, regionsJson: "[]",
     });
 
-    await expect(setServiceCatalogueState({ key: "hire", action: "approve", actor }))
+    await expect(setServiceCatalogueState({ key: "shuttle", action: "approve", actor }))
       .rejects.toMatchObject({ status: 409, code: "SERVICE_NOT_IMPLEMENTED" });
-    await expect(setServiceCatalogueState({ key: "hire", action: "enable", actor }))
+    await expect(setServiceCatalogueState({ key: "shuttle", action: "enable", actor }))
       .rejects.toMatchObject({ status: 409, code: "SERVICE_NOT_IMPLEMENTED" });
     expect(mocks.update).not.toHaveBeenCalled();
     expect(mocks.audit).not.toHaveBeenCalled();
@@ -85,8 +85,8 @@ describe("service catalogue administration truthfulness", () => {
   it("never reports an unbuilt service as enabled/approved when the row is missing", async () => {
     mocks.findMany.mockResolvedValue([]);
     const rows = await listServiceCatalogue();
-    const hire = rows.find((row) => row.key === "hire");
-    expect(hire).toMatchObject({ implemented: false, enabled: false, approvalStatus: "draft" });
+    const shuttle = rows.find((row) => row.key === "shuttle");
+    expect(shuttle).toMatchObject({ implemented: false, enabled: false, approvalStatus: "draft" });
     expect(rows.find((row) => row.key === "ride")).toMatchObject({ implemented: true, enabled: false, approvalStatus: "draft" });
     expect(rows.find((row) => row.key === "reserve")).toMatchObject({ implemented: true, enabled: false, approvalStatus: "draft" });
   });
