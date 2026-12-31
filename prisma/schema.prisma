@@ -42,10 +42,12 @@ model Driver {
   rideService String         @default("sgr")
   status      String         @default("active") // active | inactive | suspended
   rating      Float          @default(4.8)
+  ratingCount Int            @default(0) // real City Ride ratings; 0 means no earned rating yet
   createdAt   DateTime       @default(now())
   trips       Trip[]
   airportTransfers AirportTransfer[]
   positions   DriverPosition[]
+  cityRidePositions CityRidePosition[]
   payouts     PayoutRecord[]
   sessions    DriverSession[]
   application DriverApplication?
@@ -325,6 +327,8 @@ model LedgerEntry {
   booking             Booking? @relation(fields: [bookingId], references: [id], onDelete: Restrict)
   airportTransferId   String?  @unique
   airportTransfer     AirportTransfer? @relation(fields: [airportTransferId], references: [id], onDelete: Restrict)
+  cityRideBookingId   String?  @unique
+  cityRideBooking     CityRideBooking? @relation(fields: [cityRideBookingId], references: [id], onDelete: Restrict)
   tripId              String?
   totalAmount         Int // full fare value (cash + credit portions)
   vatAmount           Int @default(0) // whole-KSh compatibility value for VAT
@@ -349,6 +353,8 @@ model RefundRecord {
   booking            Booking? @relation(fields: [bookingId], references: [id], onDelete: Restrict)
   airportTransferId  String?
   airportTransfer    AirportTransfer? @relation(fields: [airportTransferId], references: [id], onDelete: Restrict)
+  cityRideBookingId  String?
+  cityRideBooking    CityRideBooking? @relation(fields: [cityRideBookingId], references: [id], onDelete: Restrict)
   amount             Int // cash returned to passenger
   creditRestored     Int      @default(0) // credit portion restored as travel credit (info)
   commissionReversed Int      @default(0) // charter platform share (commission plus embedded fee) reversed
@@ -990,6 +996,7 @@ model FareQuote {
   ruleVersion                  Int
   parametersJson               String
   currency                     String   @default("KES")
+  tier                         String   @default("standard")
   distanceMeters               Int
   distanceChargeMinor          Int
   minimumApplied               Boolean  @default(false)
@@ -1021,6 +1028,7 @@ model CityRideBooking {
   dropoffLabel     String
   dropoffLat       Float?
   dropoffLng       Float?
+  tier             String    @default("standard")
   distanceMeters   Int
   ruleId           String
   rule             FareRule @relation(fields: [ruleId], references: [id], onDelete: Restrict)
@@ -1038,10 +1046,20 @@ model CityRideBooking {
   paidAt           DateTime?
   completedAt      DateTime?
   cancelledAt      DateTime?
+  cancelTier       String?
+  cancellationRequestedAt DateTime?
+  cancelledBy      String?
+  shareToken       String?   @unique
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
   journalEntries   JournalEntry[]
   mpesaTransactions MpesaTransaction[]
+  ledgerEntries    LedgerEntry[]
+  refundRecords    RefundRecord[]
+  ratings          CityRideRating[]
+  messages         CityRideMessage[]
+  callRequests     CityRideCallRequest[]
+  livePosition     CityRidePosition?
   @@index([status, createdAt])
   @@index([passengerId, createdAt])
   @@index([driverId, status])
@@ -1080,4 +1098,78 @@ model StaffAuthChallenge {
   createdAt  DateTime  @default(now())
 
   @@index([email, createdAt])
+}
+
+// ─── City Ride: tiers, cancellation, ratings, masked contact & live location ──
+
+// Public ride tiers. A tier is visible only when enabled here AND a matching
+// approved active FareRule exists (service "city_ride" for standard,
+// "city_ride_<key>" for every other tier). No price is ever invented.
+model CityRideTier {
+  key         String   @id
+  name        String
+  description String
+  seats       Int
+  enabled     Boolean  @default(false)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model CityRideRating {
+  id        String   @id @default(cuid())
+  bookingId String
+  booking   CityRideBooking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  authorRole String // passenger | driver
+  stars     Int
+  comment   String?
+  createdAt DateTime @default(now())
+
+  @@unique([bookingId, authorRole])
+  @@index([createdAt])
+}
+
+model CityRideMessage {
+  id         String   @id @default(cuid())
+  bookingId  String
+  booking    CityRideBooking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  senderRole String   // passenger | driver | system
+  senderId   String
+  body       String
+  kind       String   @default("chat") // chat | call_request | system
+  createdAt  DateTime @default(now())
+
+  @@index([bookingId, createdAt])
+}
+
+// Privacy-preserving call request. No proxy number is fabricated: the other
+// party is notified in-app and Mireli connects the call through its operator.
+model CityRideCallRequest {
+  id            String   @id @default(cuid())
+  bookingId     String
+  booking       CityRideBooking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  requesterRole String   // passenger | driver
+  status        String   @default("pending") // pending | connected | declined
+  createdAt     DateTime @default(now())
+  resolvedAt    DateTime?
+
+  @@index([bookingId, createdAt])
+}
+
+// Latest GPS fix reported by the assigned driver for one City Ride, accepted
+// only while the ride is active and only if the fix is fresh.
+model CityRidePosition {
+  bookingId  String   @id
+  booking    CityRideBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  driverId   String
+  driver     Driver   @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  lat        Float
+  lng        Float
+  accuracyM  Float?
+  bearingDeg Float?
+  speedMps   Float?
+  recordedAt DateTime
+  updatedAt  DateTime @updatedAt
+
+  @@index([driverId, recordedAt])
 }

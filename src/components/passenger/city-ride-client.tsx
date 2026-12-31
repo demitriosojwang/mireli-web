@@ -19,15 +19,19 @@ import {
   Star,
   X,
 } from "lucide-react";
-import { ProfileChip, initials } from "@/components/app/profile-chip";
+import { initials } from "@/components/app/profile-chip";
 import { MireliLogo } from "@/components/logo";
 import PickupMap, { type MapPoint } from "@/components/passenger/PickupMap";
+import { CityRideFeatures } from "@/components/passenger/city-ride-features";
+import { RollingNumber } from "@/components/app/rolling-number";
 import { VehicleOptionCard } from "@/components/passenger/vehicle-option-card";
 import { SiteNav } from "@/components/site-chrome";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ApiError, api, isValidMpesaPhone, useMe } from "@/lib/client";
+import { motion } from "framer-motion";
+import { rowVariants, STAGGER_MS } from "@/lib/motion";
 import { ksh } from "@/lib/format";
 import { formatKshMinor, type CityRideFareQuote } from "@/lib/city-ride-pricing";
 import { KENYA_MAP_CENTRE, isKenyaCoordinate } from "@/lib/kenya";
@@ -149,8 +153,6 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
   const { me, loading: meLoading, refresh: refreshMe, error: meError } = useMe();
   const signedIn = Boolean(me?.passenger && !me.passenger.isGuest);
   const account = me?.passenger;
-  const accountName = account?.name || me?.session?.name || "";
-  const [accountOpen, setAccountOpen] = useState(false);
 
   // Route inputs. The passenger only chooses places; the map service works out
   // the road route and distance, and the price follows automatically.
@@ -706,25 +708,6 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
               <p className="truncate text-[11px] text-muted-foreground">Mireli Ride · upfront price</p>
             </div>
           </div>
-          {signedIn && me ? (
-            <button
-              type="button"
-              onClick={() => setAccountOpen(true)}
-              aria-haspopup="dialog"
-              aria-expanded={accountOpen}
-              aria-label="Your account"
-              className="grid size-10 shrink-0 place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            >
-              {initials(accountName || "M")}
-            </button>
-          ) : (
-            <Link
-              href="/login?next=/ride"
-              className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-xs font-semibold text-primary transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            >
-              Sign in
-            </Link>
-          )}
         </div>
       </header>
 
@@ -994,7 +977,7 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
                     ) : null}
                     <div className="mt-1 flex items-center justify-between gap-2 border-t border-border pt-2 text-base font-extrabold">
                       <span>Total passenger pays</span>
-                      <span>{formatKshMinor(quote.totalMinor)}</span>
+                      <RollingNumber value={quote.totalMinor / 100} format={(n) => formatKshMinor(Math.round(n * 100))} className="tabular-nums" />
                     </div>
                   </div>
                   <p className="mt-2 flex items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -1170,7 +1153,7 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
                             <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary/60" />
                             <span className="relative inline-flex size-2.5 rounded-full bg-primary" />
                           </span>
-                          <p className="text-xs font-bold uppercase tracking-[0.14em] text-primary">Looking for a nearby driver</p>
+                          <p className="text-xs font-semibold text-primary">Looking for a nearby driver</p>
                         </div>
                         <p className="mt-1.5 text-lg font-extrabold tracking-tight">Your ride is paid</p>
                         <p className="mt-1 text-sm text-muted-foreground">
@@ -1180,14 +1163,14 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
                     )}
                     {booking.status === "driver_assigned" && (
                       <div className="rounded-2xl bg-muted/70 p-3.5">
-                        <p className="text-xs font-bold uppercase tracking-[0.14em] text-primary">Driver en route</p>
+                        <p className="text-xs font-semibold text-primary">Driver en route</p>
                         <p className="mt-1 text-lg font-extrabold tracking-tight">Your driver is on the way</p>
                         <p className="mt-1 text-sm text-muted-foreground">Wait at {booking.pickup.label}. Your driver will meet you there.</p>
                       </div>
                     )}
                     {booking.status === "in_progress" && (
                       <div className="rounded-2xl bg-muted/70 p-3.5">
-                        <p className="text-xs font-bold uppercase tracking-[0.14em] text-primary">On the way</p>
+                        <p className="text-xs font-semibold text-primary">On the way</p>
                         <p className="mt-1 text-lg font-extrabold tracking-tight">Heading to {booking.dropoff.label}</p>
                         <p className="mt-1 text-sm text-muted-foreground">Enjoy your trip. Your fare is already paid.</p>
                       </div>
@@ -1198,6 +1181,11 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
                     <p className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
                       <QrCode className="mt-0.5 size-3.5 shrink-0" aria-hidden /> Show booking code {booking.code} to your driver if asked.
                     </p>
+                    <CityRideFeatures
+                      bookingId={booking.id}
+                      status={booking.status}
+                      onChanged={() => void loadMyRides(true)}
+                    />
                   </div>
                 )}
 
@@ -1244,8 +1232,14 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
             )}
             {myRides.length > 0 && (
               <ul className="mt-3 divide-y divide-border">
-                {myRides.map((ride) => (
-                  <li key={ride.id}>
+                {myRides.map((ride, i) => (
+                  <motion.li
+                    key={ride.id}
+                    variants={rowVariants}
+                    initial="hidden"
+                    animate="show"
+                    transition={{ delay: i * STAGGER_MS }}
+                  >
                     <button
                       type="button"
                       onClick={() => selectRide(ride)}
@@ -1259,7 +1253,7 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
                       </span>
                       <StatusPill status={ride.status} />
                     </button>
-                  </li>
+                  </motion.li>
                 ))}
               </ul>
             )}
@@ -1268,10 +1262,6 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
       </main>
 
       <SiteNav />
-
-      {signedIn && me && (
-        <ProfileChip me={me} onRefresh={refreshMe} showTrigger={false} open={accountOpen} onOpenChange={setAccountOpen} />
-      )}
     </div>
   );
 }
