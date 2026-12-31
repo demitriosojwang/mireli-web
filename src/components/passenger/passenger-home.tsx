@@ -10,7 +10,6 @@ import {
   Bus,
   CalendarClock,
   CarFront,
-  CircleUserRound,
   Clock3,
   Ellipsis,
   House,
@@ -22,14 +21,13 @@ import {
   TrainFront,
   X,
 } from "lucide-react";
-import { ProfileChip, initials } from "@/components/app/profile-chip";
 import { MireliLogo } from "@/components/logo";
 import { SiteNav } from "@/components/site-chrome";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { ApiError, api, useMe } from "@/lib/client";
+import { ApiError, api } from "@/lib/client";
 import {
   removePlace,
   rideHrefForDropoff,
@@ -190,10 +188,6 @@ function serviceStatusText(service: ServiceCard) {
 
 export function PassengerHome() {
   const router = useRouter();
-  const { me, refresh } = useMe();
-  const signedIn = Boolean(me?.passenger && !me.passenger.isGuest);
-  const accountName = me?.passenger?.name || me?.session?.name || "";
-  const [accountOpen, setAccountOpen] = useState(false);
 
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -270,33 +264,10 @@ export function PassengerHome() {
           >
             <MireliLogo size="md" />
           </Link>
-          {signedIn && me ? (
-            <button
-              type="button"
-              onClick={() => setAccountOpen(true)}
-              aria-haspopup="dialog"
-              aria-expanded={accountOpen}
-              aria-label="Your account"
-              className="grid size-11 place-items-center rounded-full bg-primary text-sm font-bold text-primary-foreground shadow-sm transition-transform hover:scale-[1.03] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            >
-              {initials(accountName || "M")}
-            </button>
-          ) : (
-            <Link
-              href="/login?next=/"
-              aria-label="Sign in"
-              className="grid size-11 place-items-center rounded-full border border-border bg-card text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            >
-              <CircleUserRound className="size-5" aria-hidden />
-            </Link>
-          )}
         </header>
 
         <p className="mt-3 flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
           <MapPin className="size-4 text-primary" aria-hidden /> Kenya
-          <span className="ml-1 rounded-full bg-secondary px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-secondary-foreground">
-            Countrywide
-          </span>
         </p>
         <h1 className="mt-1.5 max-w-[16ch] text-[32px] font-extrabold leading-[1.08] tracking-tight text-foreground text-balance sm:text-4xl">
           Where are you going today?
@@ -369,13 +340,10 @@ export function PassengerHome() {
                 const live = availableKeys.has(tile.key);
                 const inner = (
                   <>
-                    {live && (
-                      <span className="absolute right-2 top-2 size-1.5 rounded-full bg-primary" aria-hidden />
-                    )}
                     <Icon className="size-[22px]" strokeWidth={1.8} aria-hidden />
                     <span>{tile.label}</span>
                     {tile.planned && (
-                      <span className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">Soon</span>
+                      <span className="text-[10px] font-medium text-muted-foreground">Soon</span>
                     )}
                   </>
                 );
@@ -419,10 +387,9 @@ export function PassengerHome() {
 
             {showAllServices && (
               <div id="all-services" className="mt-4 rounded-2xl border border-border bg-card p-4 sm:p-5">
-                <h3 className="text-sm font-bold tracking-tight">All services &amp; availability</h3>
+                <h3 className="text-sm font-bold tracking-tight">Services</h3>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Live from the service catalogue. Only services that are approved, enabled and working
-                  end-to-end can be booked.
+                  Only services that are available to book right now are shown as open.
                 </p>
                 {servicesStatus === "loading" && (
                   <p role="status" className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
@@ -464,13 +431,12 @@ export function PassengerHome() {
           </section>
 
           <div className="space-y-6">
-            <section aria-labelledby="plan-ahead-title" className="relative overflow-hidden rounded-3xl bg-[#164d3e] p-5 text-white shadow-sm sm:p-6">
+            <section aria-labelledby="sgr-card-title" className="relative overflow-hidden rounded-3xl bg-[#032e51] p-5 text-white shadow-sm sm:p-6">
               <TrainFront className="pointer-events-none absolute -bottom-3 -right-2 size-28 text-white/10" strokeWidth={1.4} aria-hidden />
-              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#b9d8c9]">Plan ahead</p>
-              <h2 id="plan-ahead-title" className="mt-1.5 text-2xl font-extrabold tracking-tight">
-                From train to coast.
+              <h2 id="sgr-card-title" className="text-2xl font-extrabold tracking-tight">
+                SGR transfers
               </h2>
-              <p className="mt-1 text-sm text-[#cfe4d6]">Book your SGR transfer before you travel.</p>
+              <p className="mt-1 text-sm text-white/75">Book your transfer before you travel.</p>
               <Link
                 href="/sgr"
                 className="relative mt-4 inline-flex min-h-11 items-center gap-1.5 rounded-xl text-sm font-bold text-white underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
@@ -544,9 +510,6 @@ export function PassengerHome() {
 
       <SiteNav />
 
-      {signedIn && me && (
-        <ProfileChip me={me} onRefresh={refresh} showTrigger={false} open={accountOpen} onOpenChange={setAccountOpen} />
-      )}
       <SavedPlacesSheet open={editorOpen} onOpenChange={setEditorOpen} places={savedPlaces} />
     </div>
   );

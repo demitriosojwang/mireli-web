@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight, Compass, LifeBuoy, MapPinOff } from "lucide-react";
+import { MireliMark } from "@/components/logo";
 import { MIRELI_SUPPORT_PHONE_E164 } from "@/lib/support";
 
 export const metadata: Metadata = {
@@ -14,7 +15,7 @@ export default function NotFound() {
     <main className="flex min-h-dvh flex-col items-center justify-center bg-background px-5 py-14">
       <div className="w-full max-w-lg rounded-2xl border bg-card p-6 shadow-sm sm:p-8">
         <div className="flex items-center gap-3">
-          <img src="/mireli-logo.jpeg" alt="Mi-Reli" width={44} height={44} className="rounded-xl" />
+          <MireliMark size="sm" />
           <div>
             <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary">Mi-Reli</p>
             <p className="text-xs text-muted-foreground">SGR connections made simpler</p>

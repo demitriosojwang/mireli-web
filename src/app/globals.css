@@ -45,75 +45,78 @@
 
 :root {
   --radius: 1rem;
-  /* Mi-Reli — original evergreen / warm white identity
-     Evergreen = trust, the coast's green canopy, one clear primary action
-     Warm white = calm, breathable canvas so routes and prices stay legible
-     Deep evergreen = plan-ahead cards, live status and quiet emphasis */
-  --background: oklch(0.960 0.008 139.4);       /* warm white #eff3ee */
-  --foreground: oklch(0.280 0.031 171.6);       /* evergreen ink #182e27 */
+  /* Mi-Reli brand — logo green + logo blue on warm white.
+     Green (action) = the mark's teal-green, darkened to #0b6b5f for AA contrast.
+     Blue (accent)  = the mark's #004d93; navy #032e51 for text/ink. */
+  --background: oklch(0.975 0.004 190);         /* warm white #f7faf9 */
+  --foreground: oklch(0.235 0.035 255);         /* deep navy ink #1c2b40 */
   --card: oklch(1 0 0);                         /* pure white card */
-  --card-foreground: oklch(0.280 0.031 171.6);
+  --card-foreground: oklch(0.235 0.035 255);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.280 0.031 171.6);
-  --primary: oklch(0.463 0.096 160.9);          /* Mireli evergreen #146947 */
-  --primary-foreground: oklch(0.985 0.004 150);
-  --secondary: oklch(0.952 0.014 155.6);        /* soft mint #e8f2eb */
-  --secondary-foreground: oklch(0.380 0.063 171.4); /* deep evergreen #164d3e */
-  --muted: oklch(0.968 0.009 134.9);            /* pale mint #f2f6f0 */
-  --muted-foreground: oklch(0.563 0.043 173.3); /* sage grey #5b7e73 */
-  --accent: oklch(0.463 0.096 160.9);           /* evergreen highlight */
-  --accent-foreground: oklch(0.985 0.004 150);
+  --popover-foreground: oklch(0.235 0.035 255);
+  --primary: oklch(0.515 0.088 184);            /* Mireli green #0b6b5f (AA on white) */
+  --primary-foreground: oklch(0.99 0.004 190);
+  --secondary: oklch(0.955 0.018 190);          /* soft mint #e7f3f1 */
+  --secondary-foreground: oklch(0.405 0.065 184); /* deep green #176b60 */
+  --muted: oklch(0.967 0.010 250);              /* pale blue-grey #f1f4f8 */
+  --muted-foreground: oklch(0.52 0.030 250);    /* slate blue-grey #5c6b80 */
+  --accent: oklch(0.327 0.110 258);             /* Mireli blue #004d93 */
+  --accent-foreground: oklch(0.99 0.004 190);
   --destructive: oklch(0.56 0.22 27);
-  --border: oklch(0.912 0.015 151.8);           /* #dbe5dd */
-  --input: oklch(0.912 0.015 151.8);
-  --ring: oklch(0.463 0.096 160.9);
-  --chart-1: oklch(0.463 0.096 160.9);   /* evergreen */
-  --chart-2: oklch(0.380 0.063 171.4);   /* deep evergreen */
-  --chart-3: oklch(0.891 0.031 168.3);   /* coastal water */
-  --chart-4: oklch(0.62 0.12 195);       /* ocean teal */
-  --chart-5: oklch(0.72 0.12 85);        /* sand highlight */
-  --sidebar: oklch(0.985 0.004 150);
-  --sidebar-foreground: oklch(0.280 0.031 171.6);
-  --sidebar-primary: oklch(0.463 0.096 160.9);
-  --sidebar-primary-foreground: oklch(0.985 0.004 150);
-  --sidebar-accent: oklch(0.952 0.014 155.6);
-  --sidebar-accent-foreground: oklch(0.380 0.063 171.4);
-  --sidebar-border: oklch(0.912 0.015 151.8);
-  --sidebar-ring: oklch(0.463 0.096 160.9);
+  --border: oklch(0.912 0.014 220);             /* cool hairline #dce4ec */
+  --input: oklch(0.912 0.014 220);
+  --ring: oklch(0.515 0.088 184);               /* green focus ring */
+  --brand-green: #0b6b5f;
+  --brand-green-bright: #0e8c7e;
+  --brand-blue: #004d93;
+  --brand-navy: #032e51;
+  --chart-1: oklch(0.515 0.088 184);   /* mireli green */
+  --chart-2: oklch(0.327 0.110 258);   /* mireli blue */
+  --chart-3: oklch(0.405 0.065 184);   /* deep green */
+  --chart-4: oklch(0.55 0.13 250);     /* ocean blue */
+  --chart-5: oklch(0.72 0.12 85);      /* sand highlight */
+  --sidebar: oklch(0.985 0.004 250);
+  --sidebar-foreground: oklch(0.235 0.035 255);
+  --sidebar-primary: oklch(0.515 0.088 184);
+  --sidebar-primary-foreground: oklch(0.99 0.004 190);
+  --sidebar-accent: oklch(0.955 0.018 190);
+  --sidebar-accent-foreground: oklch(0.405 0.065 184);
+  --sidebar-border: oklch(0.912 0.014 220);
+  --sidebar-ring: oklch(0.515 0.088 184);
 }
 
 .dark {
-  --background: oklch(0.20 0.020 170);
-  --foreground: oklch(0.96 0.008 140);
-  --card: oklch(0.248 0.022 170);
-  --card-foreground: oklch(0.96 0.008 140);
-  --popover: oklch(0.248 0.022 170);
-  --popover-foreground: oklch(0.96 0.008 140);
-  --primary: oklch(0.70 0.10 160);
-  --primary-foreground: oklch(0.17 0.02 170);
-  --secondary: oklch(0.30 0.024 170);
-  --secondary-foreground: oklch(0.96 0.008 140);
-  --muted: oklch(0.30 0.024 170);
-  --muted-foreground: oklch(0.76 0.022 155);
-  --accent: oklch(0.70 0.10 160);
-  --accent-foreground: oklch(0.17 0.02 170);
+  --background: oklch(0.19 0.025 255);
+  --foreground: oklch(0.96 0.006 200);
+  --card: oklch(0.24 0.028 255);
+  --card-foreground: oklch(0.96 0.006 200);
+  --popover: oklch(0.24 0.028 255);
+  --popover-foreground: oklch(0.96 0.006 200);
+  --primary: oklch(0.72 0.10 182);
+  --primary-foreground: oklch(0.17 0.02 255);
+  --secondary: oklch(0.30 0.028 255);
+  --secondary-foreground: oklch(0.96 0.006 200);
+  --muted: oklch(0.30 0.028 255);
+  --muted-foreground: oklch(0.76 0.022 220);
+  --accent: oklch(0.72 0.11 250);
+  --accent-foreground: oklch(0.17 0.02 255);
   --destructive: oklch(0.65 0.22 25);
   --border: oklch(1 0 0 / 12%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.70 0.10 160);
-  --chart-1: oklch(0.70 0.10 160);
-  --chart-2: oklch(0.891 0.031 168.3);
-  --chart-3: oklch(0.62 0.12 195);
+  --ring: oklch(0.72 0.10 182);
+  --chart-1: oklch(0.72 0.10 182);
+  --chart-2: oklch(0.72 0.11 250);
+  --chart-3: oklch(0.62 0.10 195);
   --chart-4: oklch(0.72 0.12 85);
-  --chart-5: oklch(0.76 0.022 155);
-  --sidebar: oklch(0.248 0.022 170);
-  --sidebar-foreground: oklch(0.96 0.008 140);
-  --sidebar-primary: oklch(0.70 0.10 160);
-  --sidebar-primary-foreground: oklch(0.17 0.02 170);
-  --sidebar-accent: oklch(0.32 0.024 170);
-  --sidebar-accent-foreground: oklch(0.96 0.008 140);
+  --chart-5: oklch(0.76 0.022 220);
+  --sidebar: oklch(0.24 0.028 255);
+  --sidebar-foreground: oklch(0.96 0.006 200);
+  --sidebar-primary: oklch(0.72 0.10 182);
+  --sidebar-primary-foreground: oklch(0.17 0.02 255);
+  --sidebar-accent: oklch(0.32 0.028 255);
+  --sidebar-accent-foreground: oklch(0.96 0.006 200);
   --sidebar-border: oklch(1 0 0 / 12%);
-  --sidebar-ring: oklch(0.70 0.10 160);
+  --sidebar-ring: oklch(0.72 0.10 182);
 }
 
 @layer base {
