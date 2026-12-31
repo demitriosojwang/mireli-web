@@ -55,7 +55,8 @@ describe("public service availability (/api/services)", () => {
     expect(byKey.executive).toMatchObject({ available: true, status: "available" });
 
     const unbuilt = body.services.filter((service: { key: string }) => !(SERVICE_DEFINITIONS.find((d) => d.key === service.key)?.implemented));
-    expect(unbuilt).toHaveLength(2);
+    expect(unbuilt).toHaveLength(1);
+    expect(unbuilt[0].key).toBe("fleet");
     expect(unbuilt.every((service: { available: boolean; status: string }) => !service.available && service.status === "planned")).toBe(true);
   });
 

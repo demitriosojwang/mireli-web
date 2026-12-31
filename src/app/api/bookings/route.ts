@@ -306,8 +306,12 @@ export async function POST(req: NextRequest) {
       driver: { select: { cabType: true } },
     },
   });
+  // A Mireli Shuttle departure has no train anchor and no airport slot; an SGR
+  // feeder trip must have a train. Either way the trip must belong to this
+  // route and direction and have real capacity.
+  const shuttleTrip = !selectedTrip?.trainId && !selectedTrip?.shuttleSlotId && route.serviceKind === "shuttle";
   if (!selectedTrip || selectedTrip.routeId !== route.id || selectedTrip.direction !== direction ||
-      selectedTrip.shuttleSlotId || !selectedTrip.trainId ||
+      selectedTrip.shuttleSlotId || (!selectedTrip.trainId && !shuttleTrip) ||
       !Number.isSafeInteger(selectedTrip.capacity) || selectedTrip.capacity < 1) {
     return NextResponse.json(
       { error: "That cab is no longer available. Refresh the list and choose another cab or date." },

@@ -119,9 +119,12 @@ export async function POST(req: NextRequest) {
     try {
       const duplicate = await db.route.findFirst({ where: { name: { equals: name, mode: "insensitive" } }, select: { id: true } });
       if (duplicate) return NextResponse.json({ error: "A route with that name already exists." }, { status: 409 });
+      // A route is an SGR feeder by default; an admin may create a Mireli
+      // Shuttle route (scheduled shared departures, no train anchor).
+      const serviceKind = body.serviceKind === "shuttle" ? "shuttle" : "sgr_feeder";
       const route = await db.route.create({
-        data: { name, durationMinutes, charterPrice: 0, active: false },
-        select: { id: true, name: true, active: true, durationMinutes: true },
+        data: { name, durationMinutes, charterPrice: 0, active: false, serviceKind },
+        select: { id: true, name: true, active: true, durationMinutes: true, serviceKind: true },
       });
       await audit({
         actorId: session.id, actorName: session.name, actorRole: "admin",
