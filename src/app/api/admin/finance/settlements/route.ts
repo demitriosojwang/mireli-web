@@ -9,18 +9,27 @@ import {
 } from "@/lib/finance/settlement";
 import { financeError, financeJson, financeJsonResponse } from "@/lib/finance/http";
 import { DriverError } from "@/lib/driver/errors";
+import { eligibleApprovers, mergeApprovers } from "@/lib/finance/approvers";
+import { db } from "@/lib/db";
 
 export const runtime = "nodejs";
 
 /** Monthly closing history, plus a read-only preview of the next period. */
 export async function GET(req: Request) {
   try {
-    await requireReviewer(req, "finance");
+    const session = await requireReviewer(req, "finance");
     const url = new URL(req.url);
     if (url.searchParams.get("view") === "preview") {
       return financeJsonResponse(await previewSettlement(url.searchParams.get("period") ?? undefined));
     }
-    return financeJsonResponse(await listSettlements());
+    const [listed, platform] = await Promise.all([
+      listSettlements(),
+      db.platformConfig.findUnique({ where: { id: "main" }, select: { adminEmails: true } }),
+    ]);
+    return financeJsonResponse({
+      ...listed,
+      approvers: eligibleApprovers(mergeApprovers(platform?.adminEmails), session.identifier),
+    });
   } catch (error) {
     return financeError(error);
   }

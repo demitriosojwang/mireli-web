@@ -33,6 +33,7 @@ import {
 } from "./money";
 import { submitBankWithdrawal, submitWithdrawal, withdrawalReference } from "./withdrawals";
 import { bankDestinationLabel, bankPayoutReadiness, resolveBankPayoutConfig, validateBankBeneficiary } from "./bank-payout";
+import { isApprover, mergeApprovers } from "./approvers";
 import {
   DEFAULT_DISBURSEMENT_DAY,
   FOUNDER_DEFINITIONS,
@@ -395,13 +396,8 @@ export async function approveSettlement(
 ) {
   const platform = await config();
   const secondApprover = text(body.secondApproverEmail, "Second approver", 5, 200).toLowerCase();
-  let admins: string[] = [];
-  try {
-    admins = (JSON.parse(platform.adminEmails) as string[]).map((email) => email.toLowerCase());
-  } catch {
-    admins = [];
-  }
-  if (!admins.includes(secondApprover)) {
+  const admins = mergeApprovers(platform.adminEmails);
+  if (!isApprover(admins, secondApprover)) {
     throw new DriverError(403, "SECOND_APPROVER_REQUIRED", "The second approver must be a listed Mireli administrator.");
   }
   const actorIdentity = (actor.identifier ?? actor.id).toLowerCase();

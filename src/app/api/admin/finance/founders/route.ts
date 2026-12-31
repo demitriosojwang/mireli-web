@@ -16,6 +16,8 @@ import {
   upsertFounderBeneficiary,
 } from "@/lib/finance/founders";
 import { bankPayoutReadiness, resolveBankPayoutConfig } from "@/lib/finance/bank-payout";
+import { eligibleApprovers, mergeApprovers } from "@/lib/finance/approvers";
+import { db } from "@/lib/db";
 import {
   DEFAULT_DISBURSEMENT_DAY,
   DEFAULT_RETENTION_BPS,
@@ -28,13 +30,15 @@ export const runtime = "nodejs";
 /** Founder policies, beneficiaries, schedule and read-only statements. */
 export async function GET(req: Request) {
   try {
-    await requireReviewer(req, "finance");
-    const [policies, activePolicy, beneficiaries, statements] = await Promise.all([
+    const session = await requireReviewer(req, "finance");
+    const [policies, activePolicy, beneficiaries, statements, platform] = await Promise.all([
       listFounderPolicies(),
       getActiveFounderPolicy(),
       listFounderBeneficiaries(),
       listFounderStatements(),
+      db.platformConfig.findUnique({ where: { id: "main" }, select: { adminEmails: true } }),
     ]);
+    const approvers = eligibleApprovers(mergeApprovers(platform?.adminEmails), session.identifier);
     return financeJsonResponse({
       policies,
       activePolicy,
@@ -42,6 +46,7 @@ export async function GET(req: Request) {
       statements: statements.statements,
       founders: FOUNDER_DEFINITIONS,
       defaults: { retentionBps: DEFAULT_RETENTION_BPS, disbursementDay: DEFAULT_DISBURSEMENT_DAY },
+      approvers,
       schedule: monthlySchedulePhase(new Date(), activePolicy?.disbursementDay ?? DEFAULT_DISBURSEMENT_DAY),
       gates: {
         automationSchedulerEnabled: process.env.MIRELI_FOUNDER_SETTLEMENT_AUTOMATION === "true",
