@@ -49,11 +49,11 @@ describe("public service availability (/api/services)", () => {
     expect(byKey.sgr).toMatchObject({ available: true, status: "available", regions: ["Mombasa"] });
     expect(byKey.ride).toMatchObject({ available: true, status: "available", regions: ["Mombasa", "Diani"] });
     expect(byKey.airport).toMatchObject({ available: false, status: "disabled" });
-    expect(byKey.reserve).toMatchObject({ available: false, status: "planned" });
+    expect(byKey.reserve).toMatchObject({ available: true, status: "available" });
     expect(byKey.hire).toMatchObject({ available: false, status: "planned" });
 
-    const unbuilt = body.services.filter((service: { key: string }) => !["sgr", "airport", "ride"].includes(service.key));
-    expect(unbuilt).toHaveLength(11);
+    const unbuilt = body.services.filter((service: { key: string }) => !["sgr", "airport", "ride", "reserve"].includes(service.key));
+    expect(unbuilt).toHaveLength(10);
     expect(unbuilt.every((service: { available: boolean; status: string }) => !service.available && service.status === "planned")).toBe(true);
   });
 

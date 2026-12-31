@@ -174,6 +174,8 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
   const [routeStatus, setRouteStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [routeError, setRouteError] = useState<string | null>(null);
   const [routeNonce, setRouteNonce] = useState(0);
+  // Reserve: a future pickup time turns this into a scheduled private ride.
+  const [scheduledFor, setScheduledFor] = useState<string>("");
   const [locateStatus, setLocateStatus] = useState<"idle" | "locating" | "ready" | "error">("idle");
   const [locateNote, setLocateNote] = useState<string | null>(null);
   const lookupSeq = useRef(0);
@@ -398,7 +400,7 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
     setLookupError(null);
   }
 
-  const requestQuote = useCallback(async (distanceMeters: number, seq: number) => {
+  const requestQuote = useCallback(async (distanceMeters: number, seq: number, scheduledFor?: string | null) => {
     setQuoteStatus("loading");
     setQuoteError(null);
     setQuoteErrorCode(null);
@@ -406,7 +408,10 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
     idempotencyKey.current = null;
     try {
       const result = await api<{ quote: CityRideQuote }>("/api/city-rides/quote", {
-        body: { distanceMeters },
+        body: {
+          distanceMeters,
+          ...(scheduledFor ? { service: "reserve", scheduledFor } : {}),
+        },
       });
       if (seq !== routeSeq.current) return;
       setQuote(result.quote);
@@ -445,7 +450,7 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
         };
         setRoute(next);
         setRouteStatus("ready");
-        await requestQuote(next.distanceMeters, seq);
+        await requestQuote(next.distanceMeters, seq, scheduledFor || null);
       } catch (error) {
         if (seq !== routeSeq.current) return;
         setRouteStatus("error");
@@ -453,7 +458,7 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
       }
     })();
     return () => { routeSeq.current += 1; };
-  }, [pickupCoords, dropoffCoords, booking, routeNonce, requestQuote]);
+  }, [pickupCoords, dropoffCoords, booking, routeNonce, requestQuote, scheduledFor]);
 
   async function confirmBooking() {
     if (!quote) return;
@@ -496,6 +501,7 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
           dropoffLabel: dropoffLabel.trim(),
           ...(pickupCoords ? { pickupLat: pickupCoords.lat, pickupLng: pickupCoords.lng } : {}),
           ...(dropoffCoords ? { dropoffLat: dropoffCoords.lat, dropoffLng: dropoffCoords.lng } : {}),
+          ...(scheduledFor ? { scheduledFor } : {}),
           idempotencyKey: idempotencyKey.current,
         },
       });
@@ -937,7 +943,9 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
               <div role="alert" className="mt-3 rounded-2xl border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-sm text-destructive">
                 <p className="flex items-start gap-2"><AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden /> <span>{quoteError}</span></p>
                 {quoteErrorCode === "SERVICE_UNAVAILABLE" && (
-                  <p className="mt-1.5 text-xs">Mireli Ride is not open for public bookings yet in this area. Nothing has been charged.</p>
+                  <p className="mt-1.5 text-xs">
+                    {scheduledFor ? "Mireli Reserve" : "Mireli Ride"} is not open for public bookings yet in this area. Nothing has been charged.
+                  </p>
                 )}
                 {quoteErrorCode === "TARIFF_UNAVAILABLE" && (
                   <p className="mt-1.5 text-xs">No approved City Ride tariff is active right now. Nothing has been charged.</p>
@@ -945,13 +953,35 @@ export function CityRideClient({ initial }: { initial?: CityRideInitialRoute }) 
               </div>
             )}
 
+            {!booking && pickupCoords && dropoffCoords && (routeStatus === "ready" || quoteStatus === "ready") && (
+              <div className="mt-4 space-y-1.5">
+                <Label htmlFor="cr-schedule" className="text-xs font-semibold">
+                  Pickup time <span className="font-normal text-muted-foreground">(optional)</span>
+                </Label>
+                <Input
+                  id="cr-schedule"
+                  type="datetime-local"
+                  value={scheduledFor}
+                  onChange={(event) => setScheduledFor(event.target.value)}
+                  min={new Date(Date.now() + 30 * 60_000).toISOString().slice(0, 16)}
+                  max={new Date(Date.now() + 90 * 24 * 60 * 60_000).toISOString().slice(0, 16)}
+                  className="min-h-11"
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  Leave empty to ride now. Choose a later time to reserve a scheduled private ride.
+                </p>
+              </div>
+            )}
+
             {quote && !booking && (
               <div className="mt-4 space-y-3">
                 <VehicleOptionCard
                   category="car"
-                  name="Private city ride"
+                  name={scheduledFor ? "Reserved private ride" : "Private city ride"}
                   selected
-                  meta={routeDurationMinutes ? `About ${routeDurationMinutes} min · door to door` : "Door to door · one upfront price"}
+                  meta={scheduledFor
+                    ? `Pickup ${new Date(scheduledFor).toLocaleString("en-KE", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}`
+                    : routeDurationMinutes ? `About ${routeDurationMinutes} min · door to door` : "Door to door · one upfront price"}
                   detail="Upfront price · pay by M-Pesa"
                   price={money(quote.totalMinor)}
                   priceNote="upfront"

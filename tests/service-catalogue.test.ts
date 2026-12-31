@@ -16,8 +16,8 @@ describe("shared Mireli service catalogue", () => {
     expect(new Set(SERVICE_DEFINITIONS.map((service) => service.rolloutPhase))).toEqual(new Set([1, 2, 3, 4]));
   });
 
-  it("marks the existing SGR, airport and City Ride pilot services as implemented", () => {
-    expect(SERVICE_DEFINITIONS.filter((service) => service.implemented).map((service) => service.key)).toEqual(["sgr", "airport", "ride"]);
+  it("marks the existing SGR, airport, City Ride and Reserve services as implemented", () => {
+    expect(SERVICE_DEFINITIONS.filter((service) => service.implemented).map((service) => service.key)).toEqual(["sgr", "airport", "ride", "reserve"]);
   });
 
   it("never exposes an unapproved, disabled or unbuilt service to the public", () => {
@@ -27,7 +27,8 @@ describe("shared Mireli service catalogue", () => {
     expect(isServicePubliclyAvailable({ key: "ride", enabled: false, approvalStatus: "approved" })).toBe(false);
     expect(isServicePubliclyAvailable({ key: "ride", enabled: true, approvalStatus: "draft" })).toBe(false);
     expect(isServicePubliclyAvailable({ key: "ride", enabled: true, approvalStatus: "approved" })).toBe(true);
-    expect(isServicePubliclyAvailable({ key: "reserve", enabled: true, approvalStatus: "approved" })).toBe(false);
+    expect(isServicePubliclyAvailable({ key: "reserve", enabled: true, approvalStatus: "approved" })).toBe(true);
+    expect(isServicePubliclyAvailable({ key: "reserve", enabled: false, approvalStatus: "approved" })).toBe(false);
     expect(isServicePubliclyAvailable({ key: "unknown", enabled: true, approvalStatus: "approved" })).toBe(false);
   });
 
@@ -35,7 +36,7 @@ describe("shared Mireli service catalogue", () => {
     expect(canApproveService("sgr")).toBe(true);
     expect(canApproveService("airport")).toBe(true);
     expect(canApproveService("ride")).toBe(true);
-    expect(canApproveService("reserve")).toBe(false);
+    expect(canApproveService("reserve")).toBe(true);
     expect(canApproveService("fleet")).toBe(false);
     expect(canApproveService("not-a-service")).toBe(false);
   });
