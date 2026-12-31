@@ -33,6 +33,7 @@ export async function POST(req: Request) {
       tier: body.tier,
       serviceKey: body.service,
       scheduledFor: body.scheduledFor,
+      hireHours: body.hireHours,
     });
     return Response.json({ quote }, { status: 201, headers: { "Cache-Control": "no-store" } });
   } catch (error) {

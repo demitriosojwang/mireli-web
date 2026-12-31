@@ -16,8 +16,8 @@ describe("shared Mireli service catalogue", () => {
     expect(new Set(SERVICE_DEFINITIONS.map((service) => service.rolloutPhase))).toEqual(new Set([1, 2, 3, 4]));
   });
 
-  it("marks the existing SGR, airport, City Ride and Reserve services as implemented", () => {
-    expect(SERVICE_DEFINITIONS.filter((service) => service.implemented).map((service) => service.key)).toEqual(["sgr", "airport", "ride", "reserve"]);
+  it("marks the existing SGR, airport, City Ride, Reserve and Hire services as implemented", () => {
+    expect(SERVICE_DEFINITIONS.filter((service) => service.implemented).map((service) => service.key)).toEqual(["sgr", "airport", "ride", "reserve", "hire"]);
   });
 
   it("never exposes an unapproved, disabled or unbuilt service to the public", () => {

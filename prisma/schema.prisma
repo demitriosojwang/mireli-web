@@ -998,6 +998,8 @@ model FareQuote {
   currency                     String   @default("KES")
   tier                         String   @default("standard")
   scheduledFor                 DateTime?
+  // Booked hours for a Mireli Hire quote; null for ride/reserve.
+  hireHours                    Int?
   distanceMeters               Int
   distanceChargeMinor          Int
   minimumApplied               Boolean  @default(false)
@@ -1032,6 +1034,8 @@ model CityRideBooking {
   tier             String    @default("standard")
   // Scheduled pickup time for a Mireli Reserve booking; null for an immediate City Ride.
   scheduledFor     DateTime?
+  // Booked hours for a Mireli Hire booking; null for ride/reserve.
+  hireHours        Int?
   distanceMeters   Int
   ruleId           String
   rule             FareRule @relation(fields: [ruleId], references: [id], onDelete: Restrict)
