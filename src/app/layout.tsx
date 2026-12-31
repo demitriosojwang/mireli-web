@@ -4,6 +4,7 @@ import "./globals.css";
 import { SwRegister } from "@/components/sw-register";
 import { Toaster } from "@/components/ui/toaster";
 import { FeedbackPanel } from "@/components/feedback-panel";
+import { CookieConsent } from "@/components/cookie-consent";
 import { isLocalDemoEnabled } from "@/lib/runtime-mode";
 import { connection } from "next/server";
 
@@ -28,7 +29,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#164d3e",
+  themeColor: "#0b6b5f",
   // viewport-fit=cover is what lets a Home-Screen PWA draw under the iPhone
   // notch and home indicator; the safe-area padding in globals.css keeps
   // content clear of both.
@@ -51,6 +52,7 @@ export default async function RootLayout({
         {children}
         <Toaster />
         <FeedbackPanel />
+        <CookieConsent />
         <SwRegister />
       </body>
     </html>
